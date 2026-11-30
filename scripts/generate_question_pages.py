@@ -36,6 +36,8 @@ PROTECTED_APP_FILES = (
     "app/similar-questions.js",
     "app/startup.js",
     "app/styles.css",
+    "app/question-view.js",
+    "app/question-view.css",
     "app/issue-report.js",
     "app/issue-report.css",
     "app/learning-record.js",

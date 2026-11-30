@@ -25,7 +25,8 @@
     <meta name="twitter:image:alt" content="情報Ⅰ Study Atlasの知識問題学習アプリ" />
     <link rel="canonical" href="https://mei-chan-nel.com/info1-quiz-app/app/" />
     <link rel="stylesheet" href="../../assets/site.css?v=2026080901" />
-    <link rel="stylesheet" href="./styles.css?v=2026110401" />
+    <link rel="stylesheet" href="./styles.css?v=2026113002" />
+    <link rel="stylesheet" href="./question-view.css?v=2026113002" />
     <link rel="stylesheet" href="./issue-report.css" />
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6257644709224446" crossorigin="anonymous"></script>
@@ -169,38 +170,17 @@
         </div>
       </section>
 
-      <section class="status-bar" id="statusBar" aria-label="&#23398;&#32722;&#29366;&#27841;" hidden>
-        <div class="progress-block">
-          <div class="progress-label">
-            <strong id="progressText">1/5</strong>
-            <span id="setStatus">&#25361;&#25126;&#20013;</span>
-          </div>
-          <div class="progress-track" aria-hidden="true">
-            <div class="progress-fill" id="progressFill"></div>
-          </div>
-        </div>
-      </section>
+      <section id="statusBar" aria-label="学習状況" hidden></section>
 
-      <section class="question-panel" id="questionView" aria-live="polite" hidden>
+      <section class="question-panel quiz-question" id="questionView" aria-live="polite" hidden>
         <div class="question-toolbar">
           <button class="check-question-button" id="questionCheckButton" type="button" aria-pressed="false">保存</button>
         </div>
-        <p class="stem" id="questionStem"></p>
-        <div class="choices" id="choices"></div>
-        <p class="question-source" id="questionSource"></p>
-
-        <section class="result-panel" id="resultPanel" hidden>
-          <div class="result-heading">
-            <span class="result-mark" id="resultMark"></span>
-            <strong id="resultTitle"></strong>
-          </div>
-          <p id="resultText"></p>
-          <p class="explanation" id="explanation"></p>
-        </section>
+        <div data-quiz-question-content></div>
 
         <div class="question-footer-actions">
-          <div class="actions">
-            <button class="primary-button" id="nextButton" type="button">&#27425;&#12398;&#21839;&#38988;</button>
+          <div class="quiz-actions">
+            <button class="quiz-next" id="nextButton" type="button">次の問題</button>
           </div>
           <div class="question-secondary-actions">
             <button class="interrupt-button question-secondary-action" id="chatgptQuestionButton" type="button">ChatGPTのヒント</button>
@@ -376,7 +356,7 @@
     <script src="./startup.js?v=2026091301"></script>
     <script src="./learning-record.js?v=2026110301"></script>
     <script src="./quiz-preferences.js?v=2026110301"></script>
-    <script src="./app.js?v=2026110401" type="module"></script>
+    <script src="./app.js?v=2026113002" type="module"></script>
     <script src="./issue-report.js?v=2026091301" type="module"></script>
   </body>
 </html>

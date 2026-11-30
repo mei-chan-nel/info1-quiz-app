@@ -3,6 +3,14 @@ import {
   selectWeightedQuestionSet,
 } from "./question-selection.js";
 import {
+  buildExplanation,
+  createQuestionView,
+  createQuizProgress,
+  formatChoice,
+  formatSourceNote,
+  shouldShowChoiceReasonList,
+} from "./question-view.js?v=2026113002";
+import {
   buildWeaknessWeights,
   isWeaknessUnlocked,
   selectWeaknessQuestionSet,
@@ -35,9 +43,7 @@ const questionCount = document.querySelector("#questionCount");
 const setSizeValue = document.querySelector("#setSizeValue");
 const increaseSetSizeButton = document.querySelector("#increaseSetSizeButton");
 const decreaseSetSizeButton = document.querySelector("#decreaseSetSizeButton");
-const progressText = document.querySelector("#progressText");
-const progressFill = document.querySelector("#progressFill");
-const setStatus = document.querySelector("#setStatus");
+const { text: progressText, fill: progressFill, status: setStatus } = createQuizProgress(statusBar);
 const advancedSettings = document.querySelector("#advancedSettings");
 const advancedSettingsLabel = document.querySelector("#advancedSettingsLabel");
 const questionMode = document.querySelector("#questionMode");
@@ -47,19 +53,14 @@ const answerModeSummary = document.querySelector("#answerModeSummary");
 const calcModeSummary = document.querySelector("#calcModeSummary");
 const answerMode = document.querySelector("#answerMode");
 const calcMode = document.querySelector("#calcMode");
-const questionStem = document.querySelector("#questionStem");
-const choices = document.querySelector("#choices");
-const questionSource = document.querySelector("#questionSource");
+const questionContent = createQuestionView(selectChoice);
+document.querySelector("[data-quiz-question-content]").replaceWith(questionContent.content);
+const { resultPanel } = questionContent;
 const chatgptQuestionButton = document.querySelector("#chatgptQuestionButton");
 const similarQuestionButton = document.querySelector("#similarQuestionButton");
 const interruptButton = document.querySelector("#interruptButton");
 const questionCheckButton = document.querySelector("#questionCheckButton");
 const nextButton = document.querySelector("#nextButton");
-const resultPanel = document.querySelector("#resultPanel");
-const resultMark = document.querySelector("#resultMark");
-const resultTitle = document.querySelector("#resultTitle");
-const resultText = document.querySelector("#resultText");
-const explanation = document.querySelector("#explanation");
 const summaryTitle = document.querySelector("#summaryTitle");
 const summaryRate = document.querySelector("#summaryRate");
 const summaryLifetimeText = document.querySelector("#summaryLifetimeText");
@@ -164,8 +165,6 @@ const TEXT = {
   incorrect: "不正解",
   result: "結果",
   answer: "正答",
-  selected: "選んだ選択肢",
-  unanswered: "未解答",
   outOfScopeReport: "不備報告",
   you: "あなた",
   statsUnavailable: "公開版では選択率を保存・表示できません。",
@@ -1507,12 +1506,10 @@ function renderQuestion() {
     return;
   }
 
-  questionStem.textContent = question.stem;
+  questionContent.renderQuestion(question);
   updateChatGPTQuestionButton(question, state.recordReviewMode || currentResponse()?.selectedChoiceId !== null);
   similarQuestionButton.hidden = !state.recordReviewMode;
   updateQuestionCheckButton(question.id);
-  renderChoices(question);
-  renderSourceNote(question);
   updateProgressView();
   if (state.recordPracticeMode) {
     nextButton.hidden = false;
@@ -1524,53 +1521,16 @@ function renderQuestion() {
 
 function renderRecordReview(question) {
   const correctChoice = getCorrectChoice(question);
-  for (const button of choices.querySelectorAll(".choice-button")) {
-    button.disabled = true;
-  }
-
-  resultPanel.hidden = false;
-  resultMark.textContent = "✓";
-  resultMark.className = "result-mark right";
-  resultTitle.textContent = "正答と解説";
-  resultText.hidden = shouldShowChoiceReasonList(question);
-  resultText.textContent = resultText.hidden ? "" : `${TEXT.answer}: ${formatChoice(correctChoice)}`;
-  explanation.textContent = buildExplanation(question, null, correctChoice);
+  questionContent.showResult(question, null, correctChoice, { review: true });
   updateChatGPTQuestionButton(question, true);
   nextButton.hidden = false;
   progressFill.style.width = "100%";
 }
 
 function renderEmptyState() {
-  questionStem.textContent = TEXT.empty;
-  choices.replaceChildren();
-  questionSource.textContent = "";
-  questionSource.hidden = true;
+  questionContent.renderQuestion(null, [TEXT.empty]);
   progressText.textContent = "0/0";
   progressFill.style.width = "0%";
-}
-
-function renderChoices(question) {
-  choices.replaceChildren(
-    ...question.choices.map((choice) => {
-      const button = document.createElement("button");
-      button.className = "choice-button";
-      button.type = "button";
-      button.dataset.choiceId = choice.choice_id;
-      button.setAttribute("aria-pressed", "false");
-      button.innerHTML = `
-        <span class="choice-label">${escapeHtml(choice.displayLabel)}</span>
-        <span class="choice-text">${escapeHtml(choice.text)}</span>
-      `;
-      button.addEventListener("click", () => selectChoice(choice.choice_id));
-      return button;
-    }),
-  );
-}
-
-function renderSourceNote(question) {
-  const sourceText = formatSourceNote(question);
-  questionSource.textContent = sourceText ? `出典：${sourceText}` : "";
-  questionSource.hidden = !sourceText;
 }
 
 function selectChoice(choiceId) {
@@ -1601,26 +1561,9 @@ function grade(question) {
 function renderAnsweredQuestion(question, response) {
   const correctChoice = getCorrectChoice(question);
   const selectedChoice = findChoice(question, response?.selectedChoiceId);
-  const isCorrect = Boolean(correctChoice && selectedChoice?.choice_id === correctChoice.choice_id);
   state.selectedChoiceId = response?.selectedChoiceId ?? null;
 
-  for (const button of choices.querySelectorAll(".choice-button")) {
-    button.disabled = true;
-    button.setAttribute("aria-pressed", String(button.dataset.choiceId === response?.selectedChoiceId));
-    if (button.dataset.choiceId === correctChoice?.choice_id) {
-      button.classList.add("correct");
-    } else if (button.dataset.choiceId === response?.selectedChoiceId) {
-      button.classList.add("incorrect");
-    }
-  }
-
-  resultPanel.hidden = false;
-  resultMark.textContent = isCorrect ? "○" : "!";
-  resultMark.className = `result-mark ${isCorrect ? "right" : "wrong"}`;
-  resultTitle.textContent = isCorrect ? TEXT.correct : TEXT.incorrect;
-  resultText.hidden = shouldShowChoiceReasonList(question);
-  resultText.textContent = resultText.hidden ? "" : `${TEXT.answer}: ${formatChoice(correctChoice)}`;
-  explanation.textContent = buildExplanation(question, selectedChoice, correctChoice);
+  questionContent.showResult(question, selectedChoice, correctChoice);
   updateChatGPTQuestionButton(question, true);
   similarQuestionButton.hidden = !state.recordPracticeMode;
 
@@ -3401,52 +3344,6 @@ function scrollToTop({ instant = false } = {}) {
   window.scrollTo({ top: 0, behavior: instant ? "auto" : "smooth" });
 }
 
-function formatSourceNote(question) {
-  const source = normalizeSourceDisplay(question.source_display);
-  if (!source) {
-    return "";
-  }
-
-  const suffix = getSourceSuffix(question, source);
-  return suffix ? `${source}${suffix}` : source;
-}
-
-function normalizeSourceDisplay(value) {
-  let source = String(value || "").trim();
-  if (!source) {
-    return "";
-  }
-
-  const legacyIpMatch = source.match(/^ip_2011h23_special_all_q(\d{3})$/);
-  if (legacyIpMatch) {
-    return `ITパスポート試験 H23特別試験 問${Number(legacyIpMatch[1])}`;
-  }
-
-  source = source
-    .replace(/^ITパスポート(?=[HR])/, "ITパスポート試験 ")
-    .replace(/^基本情報技術者(?=[HR])/, "基本情報技術者試験 ")
-    .replace(/^応用情報技術者(?=[HR])/, "応用情報技術者試験 ")
-    .replace(/^情報セキュリティマネジメント(?=[HR])/, "情報セキュリティマネジメント試験 ")
-    .replace(/^共通テスト(?=[HR])/, "大学入学共通テスト ")
-    .replace(/([春秋]期)午前/g, "$1 午前")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  return source;
-}
-
-function getSourceSuffix(question, normalizedSource) {
-  const isAdapted = question["改題"] === true;
-  const isCommonTest = normalizedSource.includes("大学入学共通テスト");
-  if (isCommonTest && !isAdapted) {
-    return "（抜粋）";
-  }
-  if (isAdapted) {
-    return "（改題）";
-  }
-  return "";
-}
-
 function getChoiceId(question, choice) {
   return String(choice.choice_id || `${question.id}__choice_${choice.label}`);
 }
@@ -3468,96 +3365,6 @@ function findChoice(question, choiceId) {
     return null;
   }
   return question.choices.find((choice) => choice.choice_id === choiceId) || null;
-}
-
-function formatChoice(choice) {
-  if (!choice) {
-    return TEXT.unanswered;
-  }
-  return `${choice.displayLabel} ${choice.text}`;
-}
-
-function buildExplanation(question, selectedChoice, correctChoice) {
-  if (shouldShowChoiceReasonList(question)) {
-    return buildChoiceReasonListExplanation(question, selectedChoice, correctChoice);
-  }
-
-  return buildSimpleExplanation(question, selectedChoice, correctChoice);
-}
-
-function buildSimpleExplanation(question, selectedChoice, correctChoice) {
-  const general = String(question.explanation || "").trim();
-  const parts = [];
-  if (general) {
-    parts.push(general);
-  }
-
-  if (
-    selectedChoice &&
-    correctChoice &&
-    selectedChoice.choice_id !== correctChoice.choice_id &&
-    selectedChoice.explanation
-  ) {
-    parts.push(`${TEXT.selected}: ${String(selectedChoice.explanation).trim()}`);
-  }
-
-  const correctExplanation = String(correctChoice?.explanation || "").trim();
-  if (correctExplanation && correctExplanation !== general) {
-    parts.push(`${TEXT.answer}: ${correctExplanation}`);
-  }
-
-  return parts.join("\n\n");
-}
-
-function buildChoiceReasonListExplanation(question, selectedChoice, correctChoice) {
-  const general = normalizeExplanationText(question.explanation);
-  const correctExplanation = normalizeExplanationText(correctChoice?.explanation);
-  const correctReason = correctExplanation || general;
-  const answerLabel =
-    selectedChoice && correctChoice && selectedChoice.choice_id === correctChoice.choice_id
-      ? TEXT.correct
-      : TEXT.answer;
-  const answerLines = [`${answerLabel}: ${formatChoice(correctChoice)}`];
-  if (correctReason) {
-    answerLines.push(correctReason);
-  }
-  const parts = [answerLines.join("\n")];
-  if (general && general !== correctReason) {
-    parts.push(general);
-  }
-
-  const wrongChoiceLines = [...question.choices]
-    .sort(compareByDisplayLabel)
-    .filter((choice) => choice.choice_id !== correctChoice?.choice_id)
-    .map((choice) => {
-      const selectedMarker =
-        selectedChoice?.choice_id === choice.choice_id ? "（あなたの選択）" : "";
-      const reason = normalizeExplanationText(choice.explanation) || "この選択肢は正答ではない。";
-      return `${choice.displayLabel}：${selectedMarker}${reason}`;
-    });
-
-  if (wrongChoiceLines.length) {
-    parts.push(["誤りの選択肢", ...wrongChoiceLines].join("\n"));
-  }
-
-  return parts.filter(Boolean).join("\n\n");
-}
-
-function shouldShowChoiceReasonList(question) {
-  return Boolean(question) && question.difficulty !== "calculation_basic";
-}
-
-function normalizeExplanationText(value) {
-  return String(value || "").trim().replace(/\s+/g, " ");
-}
-
-function compareByDisplayLabel(a, b) {
-  const left = Number(a.displayLabel);
-  const right = Number(b.displayLabel);
-  if (Number.isFinite(left) && Number.isFinite(right)) {
-    return left - right;
-  }
-  return String(a.displayLabel).localeCompare(String(b.displayLabel), "ja");
 }
 
 function shuffleArray(items) {

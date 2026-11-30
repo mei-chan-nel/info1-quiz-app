@@ -119,8 +119,6 @@ input {
   font-size: 0.9rem;
 }
 
-.status-bar,
-.question-panel,
 .summary-panel,
 .record-panel {
   border: 1px solid var(--line);
@@ -484,49 +482,6 @@ input {
   min-height: 48px;
 }
 
-.status-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 14px;
-  padding: 14px;
-}
-
-.progress-block {
-  min-width: 0;
-}
-
-.progress-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.progress-label strong {
-  color: var(--text);
-  font-size: 1.1rem;
-}
-
-.progress-track {
-  height: 10px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: #e2e7eb;
-}
-
-.progress-fill {
-  width: 0;
-  height: 100%;
-  background: var(--accent);
-  transition: width 180ms ease;
-}
-
-.question-panel,
 .summary-panel,
 .record-panel {
   min-height: 620px;
@@ -534,6 +489,7 @@ input {
 }
 
 .question-panel {
+  min-height: 620px;
   display: flex;
   flex-direction: column;
 }
@@ -556,15 +512,6 @@ input {
 
 .question-footer-actions {
   margin-top: auto;
-  padding-top: 20px;
-}
-
-.question-footer-actions .actions {
-  margin-top: 0;
-}
-
-.question-footer-actions #nextButton {
-  min-width: 180px;
 }
 
 .interrupt-button {
@@ -755,95 +702,6 @@ h1 {
   line-height: 1.15;
 }
 
-.stem {
-  margin: 0 0 22px;
-  font-size: 1.15rem;
-  line-height: 1.9;
-  white-space: pre-line;
-}
-
-.choices {
-  display: grid;
-  gap: 10px;
-}
-
-.question-source {
-  margin: 12px 2px 0;
-  color: var(--muted);
-  font-size: 0.78rem;
-  line-height: 1.5;
-  text-align: right;
-}
-
-.choice-button {
-  width: 100%;
-  min-height: 58px;
-  display: grid;
-  grid-template-columns: 42px minmax(0, 1fr);
-  align-items: stretch;
-  gap: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--atlas-radius, 8px);
-  background: #fff;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  overflow: hidden;
-  transition:
-    border-color 160ms ease,
-    background 160ms ease,
-    transform 120ms ease;
-}
-
-.choice-button:hover:not(:disabled),
-.choice-button:focus-visible {
-  border-color: var(--accent);
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.choice-button:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-
-.choice-button[aria-pressed="true"]:not(.correct, .incorrect) {
-  border-color: var(--atlas-selected, #18394b);
-  background: var(--atlas-selected, #18394b);
-  color: white;
-}
-.choice-button[aria-pressed="true"]:not(.correct, .incorrect) .choice-label {
-  background: rgb(255 255 255 / 12%);
-}
-
-.choice-button.correct {
-  border-color: var(--right);
-  background: var(--right-soft);
-}
-
-.choice-button.incorrect {
-  border-color: var(--wrong);
-  background: var(--wrong-soft);
-}
-
-.choice-button:disabled {
-  cursor: default;
-}
-
-.choice-label {
-  display: grid;
-  place-items: center;
-  min-width: 42px;
-  background: var(--surface-strong);
-  font-weight: 800;
-}
-
-.choice-text {
-  min-width: 0;
-  padding: 14px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-
 .actions,
 .finish-actions {
   display: flex;
@@ -900,63 +758,12 @@ h1 {
   background: var(--wrong-soft);
 }
 
-.result-panel {
-  margin-top: 20px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--atlas-radius, 8px);
-  background: var(--bg);
-}
-
-#resultPanel:has(.result-mark.right),
 .summary-item:has(.summary-status.right) .summary-result-panel {
   --result-color: var(--right);
 }
 
-#resultPanel:has(.result-mark.wrong),
 .summary-item:has(.summary-status.wrong) .summary-result-panel {
   --result-color: var(--wrong);
-}
-
-#resultTitle {
-  color: var(--result-color, var(--text));
-}
-
-.result-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.result-mark {
-  width: 24px;
-  height: 24px;
-  display: inline-grid;
-  place-items: center;
-  border-radius: 50%;
-  color: #fff;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.result-mark.right {
-  background: var(--right);
-}
-
-.result-mark.wrong {
-  background: var(--wrong);
-}
-
-.result-panel p {
-  margin: 8px 0 0;
-  line-height: 1.65;
-}
-
-.result-panel .explanation {
-  border-inline-start: 3px solid var(--result-color, var(--accent));
-  color: var(--text);
-  white-space: pre-line;
 }
 
 .summary-list {
@@ -1637,16 +1444,15 @@ h1 {
     font-size: clamp(2.2rem, 7vw, 3rem);
   }
 
-  .status-bar {
-    grid-template-columns: 1fr;
-  }
-
   .segmented-control,
   .segmented-control.question-mode-control {
     grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
   }
 
-  .question-panel,
+  .question-panel {
+    min-height: auto;
+  }
+
   .summary-panel,
   .record-panel {
     min-height: auto;
@@ -1674,14 +1480,6 @@ h1 {
   .history-pill {
     max-width: none;
     text-align: left;
-  }
-
-  .stem {
-    font-size: 1rem;
-  }
-
-  .choice-button {
-    grid-template-columns: 38px minmax(0, 1fr);
   }
 
   .choice-stat {
