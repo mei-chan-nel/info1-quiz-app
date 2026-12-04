@@ -12,7 +12,16 @@
     day: "2-digit",
   });
 
+  let lastRaw;
   let data = loadData();
+  function refresh() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw !== lastRaw) { data = loadData(); lastRaw = raw; }
+    } catch { /* Keep using the in-memory record when storage is unavailable. */ }
+  }
+  window.addEventListener?.("storage", e => { if (!e.key || e.key === STORAGE_KEY) refresh(); });
+  window.addEventListener?.("atlas:applied", refresh);
 
   window.Info1LearningRecord = Object.freeze({
     recordAnswer,
@@ -89,6 +98,7 @@
     if (!id) {
       return null;
     }
+    refresh();
     const record = getMutableRecord(id);
     const result = isCorrect ? 1 : 0;
     record[0] += 1;
@@ -96,8 +106,13 @@
     record[2] = result;
     record[3] = Number(answeredAt) || Date.now();
     record[4] += String(result);
-    addStudyDay(toJapanDateKey(record[3]));
-    persist(data);
+    const day = toJapanDateKey(record[3]);
+    const firstToday = !data.d.includes(day);
+    addStudyDay(day);
+    if (persist(data)) {
+      window.StudyAtlasChanges?.mark("learning", id);
+      if (firstToday) window.StudyAtlasChanges?.mark("days", day);
+    }
     return toPublicRecord(record);
   }
 
@@ -123,6 +138,7 @@
     if (!id) {
       return false;
     }
+    refresh();
     return setChecked(id, !isChecked(id));
   }
 
@@ -131,10 +147,12 @@
     if (!id) {
       return false;
     }
+    refresh();
     const record = getMutableRecord(id);
+    if (Boolean(record[5]) === Boolean(checked)) return checked;
     record[5] = checked ? 1 : 0;
     removeEmptyRecord(id);
-    persist(data);
+    if (persist(data)) window.StudyAtlasChanges?.mark("saved", id, checked ? "put" : "delete");
     return checked;
   }
 
@@ -203,9 +221,11 @@
 
   function clear() {
     data = emptyData();
+    if (window.StudyAtlasChanges?.writable() === false) return false;
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(LEGACY_STORAGE_KEY);
+      for (const g of ["learning", "days", "saved"]) window.StudyAtlasChanges?.mark(g, "*", "clear");
       return true;
     } catch (error) {
       console.error("学習記録を削除できませんでした。", error);
@@ -251,7 +271,10 @@
 
   function persist(value) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+      if (window.StudyAtlasChanges?.writable() === false) return false;
+      const raw = JSON.stringify(value);
+      localStorage.setItem(STORAGE_KEY, raw);
+      lastRaw = raw;
       return true;
     } catch (error) {
       console.error("学習記録を保存できませんでした。", error);

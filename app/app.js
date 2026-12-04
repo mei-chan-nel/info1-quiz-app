@@ -1007,6 +1007,7 @@ document.addEventListener("keydown", (event) => {
 function showStart() {
   resetSessionState();
   startView.hidden = false;
+  window.dispatchEvent(new Event("atlas:flush"));
   statusBar.hidden = true;
   questionView.hidden = true;
   summaryView.hidden = true;
@@ -1175,6 +1176,7 @@ function beginSession(selectedQuestions, { sessionMode = "standard" } = {}) {
   startView.hidden = true;
   statusBar.hidden = false;
   questionView.hidden = false;
+  window.dispatchEvent(new Event("atlas:flush"));
   summaryView.hidden = true;
   recordView.hidden = true;
   wrongView.hidden = true;
@@ -1576,6 +1578,7 @@ async function showSummary() {
   statusBar.hidden = true;
   questionView.hidden = true;
   summaryView.hidden = false;
+  window.dispatchEvent(new Event("atlas:flush"));
   setStatus.textContent = TEXT.result;
   recordCumulativeResults();
   renderSummary();
@@ -2256,6 +2259,7 @@ function restoreSimilarSourceContext(returnContext) {
     checkedView.hidden = true;
     solvedView.hidden = true;
     summaryView.hidden = false;
+    window.dispatchEvent(new Event("atlas:flush"));
     setStatus.textContent = TEXT.result;
     setSummaryActionsDisabled(false);
     renderSummary();
@@ -2472,6 +2476,16 @@ function openLearningRecord(returnView, entryPoint) {
   showLearningRecord();
 }
 
+window.addEventListener("atlas:applied", ({ detail }) => {
+  if (!detail.some(group => ["learning", "saved", "days"].includes(group))) return;
+  if (!startView.hidden) updateStartControls();
+  if (!recordView.hidden) renderLearningRecord();
+  if (!summaryView.hidden) renderSummaryLifetime();
+  if (!wrongView.hidden) renderWrongQuestions();
+  if (!checkedView.hidden) renderCheckedQuestions();
+  if (!solvedView.hidden) renderSolvedQuestions();
+});
+
 function showLearningRecord() {
   startView.hidden = true;
   statusBar.hidden = true;
@@ -2481,6 +2495,7 @@ function showLearningRecord() {
   checkedView.hidden = true;
   solvedView.hidden = true;
   recordView.hidden = false;
+  window.dispatchEvent(new Event("atlas:flush"));
   renderLearningRecord();
   scrollToTop();
 }
@@ -2495,6 +2510,7 @@ function returnFromLearningRecord() {
   }
   if (state.recordReturnView === "summary" && state.sessionSummaryRecorded) {
     summaryView.hidden = false;
+    window.dispatchEvent(new Event("atlas:flush"));
     renderSummary();
     scrollToTop();
     return;
@@ -2557,6 +2573,7 @@ function showWrongQuestions({ resetPage = true, preserveScroll = false } = {}) {
   checkedView.hidden = true;
   solvedView.hidden = true;
   wrongView.hidden = false;
+  window.dispatchEvent(new Event("atlas:flush"));
   if (resetPage) {
     state.recordWrongPage = 0;
   }
@@ -2639,6 +2656,7 @@ function showCheckedQuestions({ resetPage = true, preserveScroll = false } = {})
   wrongView.hidden = true;
   solvedView.hidden = true;
   checkedView.hidden = false;
+  window.dispatchEvent(new Event("atlas:flush"));
   if (resetPage) {
     state.recordCheckedPage = 0;
   }
@@ -2689,6 +2707,7 @@ function showSolvedQuestions({ resetPage = true, preserveScroll = false } = {}) 
   wrongView.hidden = true;
   checkedView.hidden = true;
   solvedView.hidden = false;
+  window.dispatchEvent(new Event("atlas:flush"));
   if (resetPage) {
     state.recordSolvedPage = 0;
   }
@@ -2832,6 +2851,7 @@ function startRecordListQuestion(
   solvedView.hidden = true;
   statusBar.hidden = false;
   questionView.hidden = false;
+  window.dispatchEvent(new Event("atlas:flush"));
   setStatus.textContent = state.recordPracticeMode ? "復習中" : "解説閲覧中";
   renderQuestion();
   scrollToTop({ instant: true });
