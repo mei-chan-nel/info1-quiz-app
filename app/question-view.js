@@ -216,7 +216,10 @@ export function shouldShowChoiceReasonList(question) {
 }
 
 function normalizeExplanationText(value) {
-  return String(value || "").trim().replace(/\s+/g, " ");
+  return String(value || "")
+    .trim()
+    .replace(/\r\n?/g, "\n")
+    .replace(/[^\S\n]+/g, " ");
 }
 
 function compareByDisplayLabel(a, b) {

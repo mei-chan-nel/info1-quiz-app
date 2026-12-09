@@ -9,7 +9,7 @@ import {
   formatChoice,
   formatSourceNote,
   shouldShowChoiceReasonList,
-} from "./question-view.js?v=2026113002";
+} from "./question-view.js?v=2026120901";
 import {
   buildWeaknessWeights,
   isWeaknessUnlocked,
