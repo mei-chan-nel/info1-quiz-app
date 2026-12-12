@@ -448,7 +448,8 @@ function startChallengeSession(questionIds) {
     console.warn("共有URLに有効な問題IDがないため、通常の開始画面を表示します。");
     return false;
   }
-  return beginSession(selectedQuestions, { sessionMode: "challenge" });
+  const sessionMode = readerFrame?.retryReaderQuestions ? "reader" : "challenge";
+  return beginSession(selectedQuestions, { sessionMode });
 }
 
 function selectTagChallengeQuestionIds(candidateQuestionIds, questionCount, previousQuestionIds = []) {
@@ -953,6 +954,24 @@ nextButton.addEventListener("click", async () => {
 });
 
 retryButton.addEventListener("click", async () => {
+  if (state.sessionMode === "reader") {
+    await completeSummaryExit();
+    const ids = readerFrame.retryReaderQuestions(
+      state.sessionQuestions.map(question => String(question.id)),
+      new Set(state.allQuestions.map(question => String(question.id))),
+    );
+    if (!ids.length) {
+      setSummaryActionsDisabled(false);
+      showSimilarMessage("この教材の関連問題を読み込めませんでした。");
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("challenge", ids.join(","));
+    window.history.replaceState(window.history.state, "", url);
+    beginSession(resolveChallengeQuestions(ids), { sessionMode: "reader" });
+    scrollToTop();
+    return;
+  }
   if (state.sessionMode === "similar") {
     await returnToSimilarSource({ fromSummary: true });
     return;
@@ -975,7 +994,7 @@ retryButton.addEventListener("click", async () => {
 });
 
 finishButton.addEventListener("click", async () => {
-  if (readerFrame && state.sessionMode === "challenge") {
+  if (isReaderSession()) {
     void commitOutOfScopeReports();
     continueReading();
     return;
@@ -1201,7 +1220,7 @@ function beginSession(selectedQuestions, { sessionMode = "standard" } = {}) {
   summaryView.querySelector(".end-message")?.remove();
   renderQuestion();
   // Mounting the frame must not interrupt the reader's scroll animation.
-  if (!readerFrame || sessionMode !== "challenge") scrollToTop();
+  if (!isReaderSession()) scrollToTop();
   scheduleSimilarQuestionsBackgroundLoad();
   loadPastChoiceStats(sessionId, state.sessionQuestions.map((question) => question.id));
   retryPendingSubmissions();
@@ -1573,12 +1592,16 @@ function grade(question) {
   recordSessionChoiceStats(question, selectedChoice, isCorrect);
 
   renderAnsweredQuestion(question, response);
-  if (readerFrame && state.sessionMode === "challenge" && state.currentIndex === state.sessionQuestions.length - 1) {
+  if (isReaderSession() && state.currentIndex === state.sessionQuestions.length - 1) {
     continueButton.hidden = false;
     // The reader can scroll past the results. Use the same idempotent submission as the summary.
     recordCumulativeResults();
     void submitResponseSubmission(createResponseSubmission());
   }
+}
+
+function isReaderSession() {
+  return readerFrame && (state.sessionMode === "reader" || state.sessionMode === "challenge");
 }
 
 function continueReading() {
@@ -1687,7 +1710,7 @@ function updateSummaryActionVisibility() {
   const isChallengeSession = state.sessionMode === "challenge";
   const isSimilarSession = state.sessionMode === "similar";
   retryButton.hidden = isChallengeSession;
-  const retryLabel = isSimilarSession ? "元のページに戻る" : "もう一度挑戦する";
+  const retryLabel = isSimilarSession ? "元のページに戻る" : "別の問題で挑戦する";
   retryButton.textContent = retryLabel;
   if (typeof summaryMiddleActions !== "undefined") {
     summaryMiddleActions.hidden = false;
@@ -1771,6 +1794,8 @@ function refreshQuestionData({ bypassInterval = false } = {}) {
 function renderSummary() {
   updateSummaryActionVisibility();
   updateFinishButtonLabel();
+  const note = document.querySelector("#readerRetryNote");
+  note.hidden = state.sessionMode !== "reader" || Number(readerFrame.dataset.readerPoolSize) > state.sessionQuestions.length;
   const correct = state.cumulativeCorrect;
   const total = state.cumulativeTotal;
   const rate = total ? Math.round((correct / total) * 100) : 0;
@@ -1837,7 +1862,7 @@ function renderSummary() {
 }
 
 function updateFinishButtonLabel() {
-  const label = readerFrame && state.sessionMode === "challenge"
+  const label = isReaderSession()
     ? readerFrame.dataset.readerAppFrame
     : isTagChallengeSession() ? "元のページに戻る" : TEXT.finish;
   finishButton.textContent = label;

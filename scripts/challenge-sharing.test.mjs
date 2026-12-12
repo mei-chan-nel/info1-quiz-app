@@ -245,6 +245,12 @@ test("summary retry visibility follows the current mode on every render", () => 
 
   updateSummaryActionVisibility();
   assert.equal(retryButton.hidden, false, "standard mode should show retry");
+  assert.equal(retryButton.textContent, "別の問題で挑戦する");
+
+  state.sessionMode = "reader";
+  updateSummaryActionVisibility();
+  assert.equal(retryButton.hidden, false);
+  assert.equal(retryButton.textContent, "別の問題で挑戦する");
 
   state.sessionMode = "challenge";
   updateSummaryActionVisibility();
@@ -290,7 +296,7 @@ test("challenge summary keeps the X share and finish controls", () => {
   assert.doesNotMatch(visibilitySource, /summaryShareButton|finishButton/);
 });
 
-test("retry remains standard-only and keeps the existing standard session flow", async () => {
+test("shared links cannot retry and standard sessions retain their retry flow", async () => {
   const handlerMatch = appSource.match(
     /retryButton\.addEventListener\("click", async \(\) => \{[\s\S]*?\r?\n\}\);\r?\n\r?\n(?=finishButton\.addEventListener)/,
   );
