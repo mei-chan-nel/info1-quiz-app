@@ -20,7 +20,7 @@
     }
 
     // Allow the browser to reuse the body after validating it with the server.
-    pendingRequest = fetch(questionUrl, { cache: "no-cache" })
+    pendingRequest = fetch(questionUrl, { cache: "no-cache", signal: globalThis.AbortSignal?.timeout?.(30000) })
       .then((response) => {
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
@@ -28,7 +28,7 @@
         return response.json();
       })
       .then((questions) => {
-        if (!Array.isArray(questions)) {
+        if (!Array.isArray(questions) || !questions.length) {
           throw new TypeError("問題データの形式が正しくありません。");
         }
         cachedQuestions = questions;

@@ -10,7 +10,6 @@ const ISSUE_REPORT_REASONS = [
 ];
 
 const reportedQuestionIds = new Set();
-const questionCatalogPromise = loadQuestionCatalog();
 let activeReport = null;
 let activeReportTrigger = null;
 let selectedReason = "";
@@ -473,7 +472,7 @@ async function resolveCurrentQuestionRecord() {
     return null;
   }
 
-  const catalog = await questionCatalogPromise;
+  const catalog = await loadQuestionCatalog();
   const candidates = catalog.filter(
     (question) => normalizeComparableText(question?.stem) === normalizeComparableText(stem),
   );

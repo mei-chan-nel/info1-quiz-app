@@ -35,6 +35,9 @@ const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
 const questionView = document.querySelector("#questionView");
 const summaryView = document.querySelector("#summaryView");
+const saveWarning = document.querySelector("#saveWarning");
+const saveWarningText = document.querySelector("#saveWarningText");
+const loadError = document.querySelector("#loadError");
 const startButton = document.querySelector("#startButton");
 const startRecordButton = document.querySelector("#startRecordButton");
 const clearFiltersButton = document.querySelector("#clearFiltersButton");
@@ -155,7 +158,7 @@ const similarQuestionsLoader = createSimilarQuestionsLoader({
 });
 
 const TEXT = {
-  loadError: "問題データを読み込めません",
+  loadError: "再読み込み",
   notStarted: "未開始",
   running: "挑戦中",
   saving: "集計中",
@@ -169,7 +172,7 @@ const TEXT = {
   answer: "正答",
   outOfScopeReport: "不備報告",
   you: "あなた",
-  statsUnavailable: "公開版では選択率を保存・表示できません。",
+  statsUnavailable: "集計データを取得できません。",
 };
 
 const FIELD_DEFINITIONS = [
@@ -227,9 +230,7 @@ const state = {
   pastStatsLoading: false,
   pastStatsLoaded: false,
   responseSubmission: null,
-  pendingResponseSubmissions: [],
   outOfScopeSubmission: null,
-  pendingOutOfScopeSubmissions: [],
   cumulativeTotal: 0,
   cumulativeCorrect: 0,
   cumulativeQuestionIds: [],
@@ -391,16 +392,10 @@ async function loadQuestionData() {
     if (!recordView.hidden) renderLearningRecord();
   } catch (error) {
     state.questionDataStatus = "error";
-    if (state.challengeRequested) {
-      if (state.tagChallengeMode && state.tagChallengeContext) {
-        state.challengeRequested = false;
-        void returnToTagSearchPage(state.tagChallengeContext);
-      } else {
-        showStart();
-      }
-    } else {
-      updateStartControls();
-    }
+    // Retain incoming challenge IDs and the return context for an in-place retry.
+    startView.hidden = false;
+    recordView.hidden = true;
+    updateStartControls();
     console.error(error);
   }
 }
@@ -582,9 +577,6 @@ async function initializeApiAvailability() {
   if (!summaryView.hidden) {
     renderSummary();
   }
-  if (available) {
-    retryPendingSubmissions();
-  }
   return available;
 }
 
@@ -708,9 +700,8 @@ function bindAppNavigation() {
     }
     openLearningRecord(summaryView.hidden ? "start" : "summary", "menu");
   });
-  if (readerFrame) return;
   window.addEventListener("beforeunload", (event) => {
-    if (!isChallengeActive() || state.allowNavigation) return;
+    if (!learningRecord.hasPending() && (readerFrame || !isChallengeActive() || state.allowNavigation)) return;
     event.preventDefault();
     event.returnValue = "";
   });
@@ -724,7 +715,9 @@ function requestNavigationConfirmation(pending) {
     confirmInterruptButton.textContent = "元のページに戻る";
   } else {
     interruptDialogTitle.textContent = pending.type === "record" ? "学習記録へ移動しますか？" : "このページを離れますか？";
-    interruptDialogMessage.textContent = "挑戦中です。回答済みの学習履歴は保存されていますが、現在の挑戦は終了します。";
+    interruptDialogMessage.textContent = learningRecord.hasPending()
+      ? "未保存の学習記録があります。このページを離れると失われます。"
+      : "挑戦中です。回答済みの学習履歴は保存されていますが、現在の挑戦は終了します。";
     confirmInterruptButton.textContent = pending.type === "record" ? "学習記録へ移動" : "移動する";
   }
   openInterruptDialog();
@@ -742,7 +735,7 @@ function resetInterruptDialog() {
   confirmInterruptButton.textContent = "中断する";
 }
 
-async function saveTagChallengeProgress() {
+function saveTagChallengeProgress() {
   if (!isTagChallengeSession()) {
     return;
   }
@@ -756,13 +749,13 @@ async function saveTagChallengeProgress() {
     state.selectedChoiceId = null;
     recordCumulativeResults();
     const responseSubmission = createResponseSubmission();
-    await submitResponseSubmission(responseSubmission);
+    void submitResponseSubmission(responseSubmission);
   }
-  await commitOutOfScopeReports();
+  void commitOutOfScopeReports();
 }
 
 async function returnToTagSearchPage(context = state.tagChallengeContext || tagChallenge?.readContext?.()) {
-  await saveTagChallengeProgress();
+  saveTagChallengeProgress();
   const returnUrl = tagChallenge?.getSafeReturnUrl?.(context?.returnUrl, window.location)
     || (() => {
       try {
@@ -795,8 +788,41 @@ async function openRecordAfterChallenge() {
   }
 }
 
+function updateSaveWarning() {
+  const pending = learningRecord.hasPending();
+  const recovered = !saveWarning.hidden && !pending;
+  saveWarning.hidden = !pending;
+  if (pending) {
+    saveWarningText.textContent = "この端末に保存できません。未保存の変更はページを閉じると失われます。空き容量や保存設定を確認してください。";
+  } else if (recovered) {
+    if (!questionView.hidden && currentQuestion()) updateQuestionCheckButton(currentQuestion().id);
+    if (!summaryView.hidden) renderSummary();
+    if (!checkedView.hidden) renderCheckedQuestions();
+    if (!wrongView.hidden) renderWrongQuestions();
+    if (!solvedView.hidden) renderSolvedQuestions();
+    if (!recordView.hidden) renderLearningRecord();
+    if (!startView.hidden) updateStartControls();
+  }
+}
+
+function clearLearningRecord() {
+  const cleared = learningRecord.clear();
+  updateSaveWarning();
+  if (!cleared) window.alert("学習記録を削除できませんでした。ブラウザの保存設定を確認してください。");
+}
+
 function bindStartControls() {
+  document.querySelector("#retrySaveButton").addEventListener("click", () => {
+    learningRecord.retrySave();
+    updateSaveWarning();
+  });
   startButton.addEventListener("click", () => {
+    if (state.questionDataStatus === "error") {
+      state.questionDataStatus = "loading";
+      updateStartControls();
+      void loadQuestionData();
+      return;
+    }
     clearSimilarChallengeState();
     resetCumulativeResults();
     void startSession();
@@ -867,7 +893,7 @@ function bindStartControls() {
   clearRecordButton.addEventListener("click", openClearRecordDialog);
   confirmClearRecordButton.addEventListener("click", (event) => {
     event.preventDefault();
-    learningRecord.clear();
+    clearLearningRecord();
     clearRecordDialog.close();
     updateStartControls();
     renderLearningRecord();
@@ -955,7 +981,7 @@ nextButton.addEventListener("click", async () => {
 
 retryButton.addEventListener("click", async () => {
   if (state.sessionMode === "reader") {
-    await completeSummaryExit();
+    completeSummaryExit();
     const ids = readerFrame.retryReaderQuestions(
       state.sessionQuestions.map(question => String(question.id)),
       new Set(state.allQuestions.map(question => String(question.id))),
@@ -977,7 +1003,7 @@ retryButton.addEventListener("click", async () => {
     return;
   }
   if (state.sessionMode === "tag-search") {
-    await completeSummaryExit();
+    completeSummaryExit();
     if (!retryTagChallengeSession()) {
       showStart();
     }
@@ -986,7 +1012,7 @@ retryButton.addEventListener("click", async () => {
   if (state.sessionMode !== "standard") {
     return;
   }
-  await completeSummaryExit();
+  completeSummaryExit();
   if (state.sessionStarting) return;
   if (!await startSession() && !summaryView.hidden) {
     showStart();
@@ -1002,7 +1028,7 @@ finishButton.addEventListener("click", async () => {
   const isTagSession = isTagChallengeSession();
   const isChallengeSession = state.sessionMode === "challenge";
   const isSimilarSession = isSimilarChallengeSession();
-  await completeSummaryExit();
+  completeSummaryExit();
   if (isTagSession) {
     await returnToTagSearchPage();
     return;
@@ -1015,7 +1041,6 @@ finishButton.addEventListener("click", async () => {
     resetChallengeUrl();
   }
   showStart();
-  retryPendingSubmissions();
 });
 
 summaryMiddleRetryButton.addEventListener("click", () => retryButton.click());
@@ -1223,7 +1248,6 @@ function beginSession(selectedQuestions, { sessionMode = "standard" } = {}) {
   if (!isReaderSession()) scrollToTop();
   scheduleSimilarQuestionsBackgroundLoad();
   loadPastChoiceStats(sessionId, state.sessionQuestions.map((question) => question.id));
-  retryPendingSubmissions();
   return true;
 }
 
@@ -1281,6 +1305,7 @@ function updateStartControls() {
   updateAdvancedSettingsSummary();
   updateFieldSelectionButton();
 
+  loadError.hidden = state.questionDataStatus !== "error";
   if (state.questionDataStatus === "loading") {
     questionCount.textContent = "";
     questionCount.classList.add("metric-loading");
@@ -1294,7 +1319,7 @@ function updateStartControls() {
   if (state.questionDataStatus === "error" || !state.allQuestions.length) {
     questionCount.textContent = "-";
     updateSetSizeControls(null);
-    startButton.disabled = true;
+    startButton.disabled = false;
     startButton.textContent = TEXT.loadError;
     return;
   }
@@ -1588,6 +1613,7 @@ function grade(question) {
   response.isCorrect = isCorrect;
   trackAnalyticsEvent("quiz_answer", getQuizAnalyticsParameters(question));
   learningRecord.recordAnswer(question.id, isCorrect);
+  updateSaveWarning();
   incrementLocalQuestionAttemptCount(question.id);
   recordSessionChoiceStats(question, selectedChoice, isCorrect);
 
@@ -2260,13 +2286,11 @@ async function returnToSimilarSource({ fromSummary = false } = {}) {
   }
 
   if (fromSummary || !summaryView.hidden) {
-    await completeSummaryExit();
+    completeSummaryExit();
   } else {
     const responseSubmission = createResponseSubmission();
-    await Promise.all([
-      submitResponseSubmission(responseSubmission),
-      commitOutOfScopeReports(),
-    ]);
+    void submitResponseSubmission(responseSubmission);
+    void commitOutOfScopeReports();
   }
 
   const returnUrl = getSafeSimilarReturnUrl(returnContext.returnUrl, window.location);
@@ -2289,7 +2313,6 @@ async function returnToSimilarSource({ fromSummary = false } = {}) {
       state.similarReturnContext = null;
     }
     restoreSimilarScrollPosition(returnContext.scrollY);
-    retryPendingSubmissions();
     return true;
   }
 
@@ -2413,10 +2436,8 @@ function showSafeSimilarReturnFallback(returnContext) {
 
 async function leaveSimilarChallengeForRecord() {
   const responseSubmission = createResponseSubmission();
-  await Promise.all([
-    submitResponseSubmission(responseSubmission),
-    commitOutOfScopeReports(),
-  ]);
+  void submitResponseSubmission(responseSubmission);
+  void commitOutOfScopeReports();
   clearSimilarChallengeState();
   resetChallengeUrl();
   state.sessionMode = "standard";
@@ -2477,6 +2498,8 @@ function updateQuestionCheckButton(questionId) {
 
 function toggleQuestionCheck(questionId, surface) {
   const checked = learningRecord.toggleChecked(questionId);
+  updateSaveWarning();
+  if (checked === null) return;
   trackAnalyticsEvent("question_bookmark", {
     bookmark_action: checked ? "add" : "remove",
     surface,
@@ -2910,7 +2933,6 @@ function startRecordListQuestion(
   scheduleSimilarQuestionsBackgroundLoad();
   if (state.recordPracticeMode) {
     loadPastChoiceStats(sessionId, [question.id]);
-    retryPendingSubmissions();
   }
 }
 
@@ -2921,7 +2943,6 @@ function finishRecordPractice() {
   }
   state.recordPracticeMode = false;
   returnToRecordQuestionList();
-  retryPendingSubmissions();
 }
 
 function finishRecordReview() {
@@ -2983,7 +3004,7 @@ function openClearRecordDialog() {
     return;
   }
   if (window.confirm("これまでの学習記録をすべて削除します。この操作は元に戻せません。")) {
-    learningRecord.clear();
+    clearLearningRecord();
     updateStartControls();
     renderLearningRecord();
     renderSummaryLifetime();
@@ -3051,10 +3072,11 @@ function formatAnswerDateOnly(timestamp) {
 }
 
 function renderChoiceStats(question, selectedChoice, correctChoice) {
-  const stats = getDisplayChoiceStats(question.id);
+  const shared = state.pastChoiceStats[question.id];
+  const showSharedStats = state.apiAvailable && hasChoiceStats(shared, question);
+  const stats = showSharedStats ? getDisplayChoiceStats(question.id) : null;
   const attempts = Number(stats?.attempts || 0);
   const choiceCounts = stats?.choices || {};
-  const showSharedStats = state.apiAvailable;
   const rows = question.choices
     .map((choice) => {
       const count = Number(choiceCounts[choice.choice_id] || 0);
@@ -3086,7 +3108,8 @@ function renderChoiceStats(question, selectedChoice, correctChoice) {
     })
     .join("");
   const listClass = showSharedStats ? "choice-stat-list" : "choice-stat-list session-review";
-  const statsNote = showSharedStats ? "" : `<p class="shared-stats-disabled">${TEXT.statsUnavailable}</p>`;
+  const waiting = state.apiAvailabilityStatus === "checking" || state.pastStatsLoading;
+  const statsNote = showSharedStats ? "" : `<p class="shared-stats-disabled">${waiting ? "集計中…" : TEXT.statsUnavailable}</p>`;
   return `<div class="${listClass}" aria-label="選択肢">${rows}</div>${statsNote}`;
 }
 
@@ -3164,14 +3187,12 @@ function loadPastChoiceStats(sessionId, questionIds) {
       }
       state.pastChoiceStats = stats;
       state.pastStatsLoaded = true;
-      if (!summaryView.hidden) {
-        renderSummary();
-      }
     } catch (error) {
       console.error("過去の選択肢別統計を取得できませんでした。", error);
     } finally {
       if (state.sessionId === sessionId) {
         state.pastStatsLoading = false;
+        if (!summaryView.hidden) renderSummary();
       }
     }
   })();
@@ -3194,43 +3215,27 @@ function createResponseSubmission() {
     questionIds: state.sessionQuestions.map((question) => question.id),
     responses,
     pastStatsPromise: state.pastStatsPromise,
-    status: "queued",
     promise: null,
   };
   state.responseSubmission = submission;
-  state.pendingResponseSubmissions.push(submission);
   return submission;
 }
 
-async function submitResponseSubmission(submission) {
-  if (!submission || submission.status === "sent") {
-    return;
-  }
-  if (submission.promise) {
-    return submission.promise;
-  }
-  submission.promise = (async () => {
-    const available = await state.apiAvailabilityPromise;
-    if (!available) {
-      submission.status = "failed";
-      return;
-    }
-    submission.status = "sending";
+// A timeout can occur after the server has counted the answers. Reuse the
+// same promise on every exit path, even if the response never arrived.
+function submitResponseSubmission(submission) {
+  if (!submission) return;
+  return submission.promise ??= (async () => {
+    if (!await state.apiAvailabilityPromise) return;
     try {
       // Keep the initial server snapshot separate from this session's answers.
       await submission.pastStatsPromise;
       await postResults({ responses: submission.responses, outOfScopeReports: [] });
-      submission.status = "sent";
-      removePendingSubmission(state.pendingResponseSubmissions, submission);
       void replaceWithLatestChoiceStats(submission);
     } catch (error) {
-      submission.status = "failed";
-      console.error("回答結果を送信できませんでした。後で再送します。", error);
-    } finally {
-      submission.promise = null;
+      console.error("回答結果の送信を確認できませんでした。", error);
     }
   })();
-  return submission.promise;
 }
 
 async function replaceWithLatestChoiceStats(submission) {
@@ -3247,6 +3252,11 @@ async function replaceWithLatestChoiceStats(submission) {
       renderSummary();
     }
   } catch (error) {
+    if (state.sessionId === submission.sessionId) {
+      state.pastChoiceStats = {};
+      state.pastStatsLoaded = false;
+      if (!summaryView.hidden) renderSummary();
+    }
     console.error("送信後の選択肢別統計を取得できませんでした。", error);
   }
 }
@@ -3284,73 +3294,37 @@ function createOutOfScopeSubmission() {
   }
   const submission = {
     outOfScopeReports,
-    status: "queued",
     promise: null,
   };
   state.outOfScopeSubmission = submission;
-  state.pendingOutOfScopeSubmissions.push(submission);
   return submission;
 }
 
-async function commitOutOfScopeReports() {
+function commitOutOfScopeReports() {
   const submission = createOutOfScopeSubmission();
-  return submitOutOfScopeSubmission(submission);
-}
-
-async function completeSummaryExit() {
-  setSummaryActionsDisabled(true);
-  await Promise.all([
-    submitResponseSubmission(state.responseSubmission),
-    commitOutOfScopeReports(),
-  ]);
-}
-
-function retryPendingSubmissions() {
-  for (const submission of state.pendingResponseSubmissions) {
-    if (submission.status === "queued" || submission.status === "failed") {
-      void submitResponseSubmission(submission);
-    }
-  }
-  for (const submission of state.pendingOutOfScopeSubmissions) {
-    if (submission.status === "queued" || submission.status === "failed") {
-      void submitOutOfScopeSubmission(submission);
-    }
-  }
-}
-
-async function submitOutOfScopeSubmission(submission) {
-  if (!submission || submission.status === "sent") {
-    return;
-  }
-  if (submission.promise) {
-    return submission.promise;
-  }
-  submission.promise = (async () => {
-    const available = await state.apiAvailabilityPromise;
-    if (!available) {
-      submission.status = "failed";
-      return;
-    }
-    submission.status = "sending";
+  if (!submission) return;
+  return submission.promise ??= (async () => {
+    if (!await state.apiAvailabilityPromise) return;
     try {
       await postResults({ responses: [], outOfScopeReports: submission.outOfScopeReports });
-      submission.status = "sent";
-      removePendingSubmission(state.pendingOutOfScopeSubmissions, submission);
     } catch (error) {
-      submission.status = "failed";
-      console.error("範囲外報告を送信できませんでした。後で再送します。", error);
-    } finally {
-      submission.promise = null;
+      console.error("範囲外報告の送信を確認できませんでした。", error);
     }
   })();
-  return submission.promise;
 }
 
-function removePendingSubmission(submissions, submission) {
-  const index = submissions.indexOf(submission);
-  if (index >= 0) {
-    submissions.splice(index, 1);
-  }
+function completeSummaryExit() {
+  setSummaryActionsDisabled(true);
+  void submitResponseSubmission(state.responseSubmission);
+  void commitOutOfScopeReports();
+}
+
+function hasChoiceStats(stats, question) {
+  if (!Number.isSafeInteger(stats?.attempts) || stats.attempts <= 0 ||
+      !stats.choices || typeof stats.choices !== "object" || Array.isArray(stats.choices)) return false;
+  const counts = question.choices.map(choice => stats.choices[choice.choice_id] ?? 0);
+  return counts.every(n => Number.isSafeInteger(n) && n >= 0)
+    && counts.reduce((sum, n) => sum + n, 0) === stats.attempts;
 }
 
 function getDisplayChoiceStats(questionId) {
@@ -3389,6 +3363,7 @@ async function requestQuestionStats(questionIds) {
 }
 
 async function callSupabaseRpc(functionName, body) {
+  const payload = JSON.stringify(body);
   const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${functionName}`, {
     method: "POST",
     headers: {
@@ -3396,7 +3371,9 @@ async function callSupabaseRpc(functionName, body) {
       Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(body),
+    body: payload,
+    signal: globalThis.AbortSignal?.timeout?.(8000),
+    keepalive: functionName === "record_quiz_results" && new Blob([payload]).size < 60000,
   });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);

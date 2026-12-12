@@ -26,6 +26,7 @@
   // Start the shared question-data Promise before the module scripts run.
   void window.StudyAtlasQuestionData?.load().catch(() => {});
   const apiProbeRequest = nativeFetch(supabaseProbeUrl, {
+    signal: globalThis.AbortSignal?.timeout?.(8000),
     method: "POST",
     headers: {
       apikey: supabasePublishableKey,

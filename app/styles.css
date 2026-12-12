@@ -396,6 +396,34 @@ input {
   border-bottom: 0;
 }
 
+.save-warning:not([hidden]) {
+  display: flex;
+  position: sticky;
+  top: 52px;
+  z-index: 5;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border-left: 4px solid #aa4825;
+  background: #fff3dc;
+  color: #733110;
+}
+
+.save-warning p, #loadError {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.save-warning button {
+  flex-shrink: 0;
+}
+
+#loadError {
+  margin-bottom: 10px;
+  color: #963827;
+}
+
 .start-actions .start-button {
   width: 100%;
 }

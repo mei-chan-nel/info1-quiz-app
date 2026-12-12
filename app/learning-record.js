@@ -12,12 +12,21 @@
     day: "2-digit",
   });
 
+  // Answers stay available for this tab's review. Bookmarks are shown only
+  // after the write succeeds. Replay unsaved answers if another tab syncs.
+  const pendingAnswers = [];
+  const pendingChecks = new Map();
+  const pendingDays = new Set();
   let lastRaw;
   let data = loadData();
   function refresh() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw !== lastRaw) { data = loadData(); lastRaw = raw; }
+      if (raw !== lastRaw) {
+        data = loadData(raw);
+        pendingDays.clear();
+        pendingAnswers.forEach(applyAnswer);
+      }
     } catch { /* Keep using the in-memory record when storage is unavailable. */ }
   }
   window.addEventListener?.("storage", e => { if (!e.key || e.key === STORAGE_KEY) refresh(); });
@@ -25,6 +34,8 @@
 
   window.Info1LearningRecord = Object.freeze({
     recordAnswer,
+    hasPending: () => pendingAnswers.length > 0 || pendingChecks.size > 0,
+    retrySave,
     getQuestion,
     getEverWrongQuestionIds,
     getHistory,
@@ -42,9 +53,10 @@
     return { v: RECORD_VERSION, q: {}, d: [] };
   }
 
-  function loadData() {
+  function loadData(raw) {
     try {
-      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      lastRaw = raw === undefined ? localStorage.getItem(STORAGE_KEY) : raw;
+      const parsed = JSON.parse(lastRaw || "null");
       if (parsed && parsed.v === RECORD_VERSION && parsed.q && typeof parsed.q === "object") {
         parsed.d = Array.isArray(parsed.d) ? [...new Set(parsed.d.filter(isDateKey))].sort() : [];
         for (const [questionId, record] of Object.entries(parsed.q)) {
@@ -98,22 +110,48 @@
     if (!id) {
       return null;
     }
-    refresh();
+    const answer = { id, result: isCorrect ? 1 : 0, time: Number(answeredAt) || Date.now() };
+    pendingAnswers.push(answer);
+    applyAnswer(answer);
+    retrySave();
+    return getQuestion(id);
+  }
+
+  function applyAnswer({ id, result, time }) {
     const record = getMutableRecord(id);
-    const result = isCorrect ? 1 : 0;
     record[0] += 1;
     record[1] += result;
     record[2] = result;
-    record[3] = Number(answeredAt) || Date.now();
+    record[3] = time;
     record[4] += String(result);
-    const day = toJapanDateKey(record[3]);
-    const firstToday = !data.d.includes(day);
-    addStudyDay(day);
-    if (persist(data)) {
-      window.StudyAtlasChanges?.mark("learning", id);
-      if (firstToday) window.StudyAtlasChanges?.mark("days", day);
+    addStudyDay(toJapanDateKey(time));
+  }
+
+  function retrySave() {
+    if (!pendingAnswers.length && !pendingChecks.size) return true;
+    refresh();
+    const next = pendingChecks.size ? { ...data, q: { ...data.q } } : data;
+    for (const [id, checked] of pendingChecks) {
+      const record = normalizeRecord(data.q[id]);
+      record[5] = checked ? 1 : 0;
+      if (record[0] || checked) next.q[id] = record;
+      else delete next.q[id];
     }
-    return toPublicRecord(record);
+    if (!persist(next)) return false;
+    data = next;
+    for (const id of new Set(pendingAnswers.map(a => a.id))) {
+      window.StudyAtlasChanges?.mark("learning", id);
+    }
+    for (const day of pendingDays) {
+      window.StudyAtlasChanges?.mark("days", day);
+    }
+    for (const [id, checked] of pendingChecks) {
+      window.StudyAtlasChanges?.mark("saved", id, checked ? "put" : "delete");
+    }
+    pendingAnswers.length = 0;
+    pendingChecks.clear();
+    pendingDays.clear();
+    return true;
   }
 
   function getQuestion(questionId) {
@@ -147,13 +185,8 @@
     if (!id) {
       return false;
     }
-    refresh();
-    const record = getMutableRecord(id);
-    if (Boolean(record[5]) === Boolean(checked)) return checked;
-    record[5] = checked ? 1 : 0;
-    removeEmptyRecord(id);
-    if (persist(data)) window.StudyAtlasChanges?.mark("saved", id, checked ? "put" : "delete");
-    return checked;
+    pendingChecks.set(id, Boolean(checked));
+    return retrySave() ? Boolean(checked) : null;
   }
 
   function hasThreeCorrectInARow(questionId) {
@@ -220,14 +253,25 @@
   }
 
   function clear() {
-    data = emptyData();
     if (window.StudyAtlasChanges?.writable() === false) return false;
     try {
-      localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(LEGACY_STORAGE_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+      lastRaw = null;
+      data = emptyData();
+      pendingAnswers.length = 0;
+      pendingChecks.clear();
+      pendingDays.clear();
       for (const g of ["learning", "days", "saved"]) window.StudyAtlasChanges?.mark(g, "*", "clear");
       return true;
     } catch (error) {
+      if (!lastRaw) {
+        // With storage disabled, an explicit reset still clears tab-only answers.
+        data = emptyData();
+        pendingAnswers.length = 0;
+        pendingChecks.clear();
+        pendingDays.clear();
+      }
       console.error("学習記録を削除できませんでした。", error);
       return false;
     }
@@ -255,15 +299,9 @@
     return data.q[questionId];
   }
 
-  function removeEmptyRecord(questionId) {
-    const record = data.q[questionId];
-    if (record && record[0] === 0 && record[5] === 0) {
-      delete data.q[questionId];
-    }
-  }
-
   function addStudyDay(dateKey) {
     if (!data.d.includes(dateKey)) {
+      pendingDays.add(dateKey);
       data.d.push(dateKey);
       data.d.sort();
     }

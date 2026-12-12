@@ -93,3 +93,10 @@ test("a failed refresh keeps the last valid cached questions", async () => {
   assert.equal(await loader.load(), original);
   assert.equal(fetchCount, 2);
 });
+
+test("an empty catalog allows a new request instead of caching an unusable result", async () => {
+  const answers = [[], [{ id: "q-1" }]];
+  const loader = createContext(async () => ({ ok: true, json: async () => answers.shift() }));
+  await assert.rejects(loader.load(), TypeError);
+  assert.deepEqual(await loader.load(), [{ id: "q-1" }]);
+});

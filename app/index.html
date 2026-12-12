@@ -25,7 +25,7 @@
     <meta name="twitter:image:alt" content="情報Ⅰ Study Atlasの知識問題学習アプリ" />
     <link rel="canonical" href="https://mei-chan-nel.com/info1-quiz-app/app/" />
     <link rel="stylesheet" href="../../assets/site.css?v=2026080901" />
-    <link rel="stylesheet" href="./styles.css?v=2026121201" />
+    <link rel="stylesheet" href="./styles.css?v=2026121202" />
     <link rel="stylesheet" href="./question-view.css?v=2026113002" />
     <link rel="stylesheet" href="./issue-report.css" />
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
@@ -51,6 +51,10 @@
     </header>
 
     <main class="app-shell" id="main-content">
+      <div id="saveWarning" class="save-warning" hidden>
+        <p role="alert" id="saveWarningText"></p>
+        <button class="secondary-button" id="retrySaveButton" type="button">保存を再試行</button>
+      </div>
       <section class="start-panel" id="startView">
         <div class="start-layout">
           <div class="start-copy">
@@ -164,6 +168,7 @@
             </details>
 
             <div class="start-actions">
+              <p id="loadError" role="alert" hidden>問題データを読み込めませんでした。通信状況を確認してください。</p>
               <button class="primary-button start-button" id="startButton" type="button" disabled>―読込中―</button>
             </div>
           </div>
@@ -353,12 +358,12 @@
     </footer>
 
     <script src="../../assets/site-header.js?v=2026101201"></script>
-    <script src="./question-data.js?v=2026091301"></script>
+    <script src="./question-data.js?v=2026121202"></script>
     <script src="./tag-challenge.js?v=2026110401"></script>
-    <script src="./startup.js?v=2026121104"></script>
-    <script src="./learning-record.js?v=2026110301"></script>
+    <script src="./startup.js?v=2026121202"></script>
+    <script src="./learning-record.js?v=2026121202"></script>
     <script src="./quiz-preferences.js?v=2026110301"></script>
-    <script src="./app.js?v=2026121201" type="module"></script>
-    <script src="./issue-report.js?v=2026091301" type="module"></script>
+    <script src="./app.js?v=2026121202" type="module"></script>
+    <script src="./issue-report.js?v=2026121202" type="module"></script>
   </body>
 </html>
