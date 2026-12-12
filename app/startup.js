@@ -35,6 +35,9 @@
     body: JSON.stringify({ p_ids: [] }),
   });
 
+  // The probe may fail before the module loads and attaches its retry handler.
+  void apiProbeRequest.catch(() => {});
+
   window.fetch = (input, init = {}) => {
     const url = getRequestUrl(input);
 

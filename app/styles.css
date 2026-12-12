@@ -1542,3 +1542,21 @@ h1 {
   font-weight: 400;
   line-height: 1.5;
 }
+
+/* The surrounding reading stream owns navigation and the viewport. */
+html[data-reader-app] body {
+  min-height: 0;
+}
+
+html[data-reader-app] .app-mini-nav,
+html[data-reader-app] #interruptButton {
+  display: none;
+}
+
+html[data-reader-app] .question-panel {
+  min-height: 0;
+}
+
+html[data-reader-app] .quiz-actions {
+  flex-wrap: wrap;
+}

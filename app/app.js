@@ -125,6 +125,8 @@ const appMenu = document.querySelector("#appMenu");
 const appRecordNavButton = document.querySelector("#appRecordNavButton");
 const appBrandLink = document.querySelector(".app-mini-nav__brand");
 const tagChallenge = window.Info1TagChallenge;
+const readerFrame = window.frameElement?.matches("iframe[data-reader-app-frame]") ? window.frameElement : null;
+const continueButton = document.querySelector("#readerContinueButton");
 
 const DEFAULT_SET_SIZE = 5;
 const MIN_SET_SIZE = 1;
@@ -312,6 +314,11 @@ init();
 function init() {
   if (!learningRecord) {
     throw new Error("学習記録モジュールを読み込めませんでした。");
+  }
+  if (readerFrame) {
+    document.documentElement.dataset.readerApp = "";
+    continueButton.textContent = readerFrame.dataset.readerAppFrame;
+    continueButton.addEventListener("click", continueReading);
   }
   renderFieldFilters();
   applyQuizPreferences();
@@ -700,6 +707,7 @@ function bindAppNavigation() {
     }
     openLearningRecord(summaryView.hidden ? "start" : "summary", "menu");
   });
+  if (readerFrame) return;
   window.addEventListener("beforeunload", (event) => {
     if (!isChallengeActive() || state.allowNavigation) return;
     event.preventDefault();
@@ -967,6 +975,11 @@ retryButton.addEventListener("click", async () => {
 });
 
 finishButton.addEventListener("click", async () => {
+  if (readerFrame && state.sessionMode === "challenge") {
+    void commitOutOfScopeReports();
+    continueReading();
+    return;
+  }
   const isTagSession = isTagChallengeSession();
   const isChallengeSession = state.sessionMode === "challenge";
   const isSimilarSession = isSimilarChallengeSession();
@@ -1187,7 +1200,8 @@ function beginSession(selectedQuestions, { sessionMode = "standard" } = {}) {
   updateFinishButtonLabel();
   summaryView.querySelector(".end-message")?.remove();
   renderQuestion();
-  scrollToTop();
+  // Mounting the frame must not interrupt the reader's scroll animation.
+  if (!readerFrame || sessionMode !== "challenge") scrollToTop();
   scheduleSimilarQuestionsBackgroundLoad();
   loadPastChoiceStats(sessionId, state.sessionQuestions.map((question) => question.id));
   retryPendingSubmissions();
@@ -1490,6 +1504,7 @@ function renderQuestion() {
   state.selectedChoiceId = null;
   resultPanel.hidden = true;
   nextButton.hidden = true;
+  continueButton.hidden = true;
   nextButton.disabled = false;
   interruptButton.hidden = isRecordListQuestion;
   interruptButton.textContent = isReturnChallengeSession() ? "元のページに戻る" : "挑戦を中断する";
@@ -1558,6 +1573,16 @@ function grade(question) {
   recordSessionChoiceStats(question, selectedChoice, isCorrect);
 
   renderAnsweredQuestion(question, response);
+  if (readerFrame && state.sessionMode === "challenge" && state.currentIndex === state.sessionQuestions.length - 1) {
+    continueButton.hidden = false;
+    // The reader can scroll past the results. Use the same idempotent submission as the summary.
+    recordCumulativeResults();
+    void submitResponseSubmission(createResponseSubmission());
+  }
+}
+
+function continueReading() {
+  readerFrame.dispatchEvent(new Event("atlas:continue"));
 }
 
 function renderAnsweredQuestion(question, response) {
@@ -1812,7 +1837,9 @@ function renderSummary() {
 }
 
 function updateFinishButtonLabel() {
-  const label = isTagChallengeSession() ? "元のページに戻る" : TEXT.finish;
+  const label = readerFrame && state.sessionMode === "challenge"
+    ? readerFrame.dataset.readerAppFrame
+    : isTagChallengeSession() ? "元のページに戻る" : TEXT.finish;
   finishButton.textContent = label;
   if (typeof summaryMiddleFinishButton !== "undefined") {
     summaryMiddleFinishButton.textContent = label;
@@ -3361,6 +3388,13 @@ function updateProgressView() {
 }
 
 function scrollToTop({ instant = false } = {}) {
+  if (readerFrame) {
+    readerFrame.scrollIntoView({
+      block: "start",
+      behavior: instant || matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+    return;
+  }
   window.scrollTo({ top: 0, behavior: instant ? "auto" : "smooth" });
 }
 
