@@ -25,6 +25,8 @@
 
   // Start the shared question-data Promise before the module scripts run.
   void window.StudyAtlasQuestionData?.load().catch(() => {});
+  // Embedded sessions use the selected questions for their first stats request.
+  if (window.frameElement?.matches("iframe[data-reader-app-frame]")) return;
   const apiProbeRequest = nativeFetch(supabaseProbeUrl, {
     signal: globalThis.AbortSignal?.timeout?.(8000),
     method: "POST",

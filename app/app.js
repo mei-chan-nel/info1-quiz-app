@@ -129,6 +129,7 @@ const appRecordNavButton = document.querySelector("#appRecordNavButton");
 const appBrandLink = document.querySelector(".app-mini-nav__brand");
 const tagChallenge = window.Info1TagChallenge;
 const readerFrame = window.frameElement?.matches("iframe[data-reader-app-frame]") ? window.frameElement : null;
+let readerStats;
 const continueButton = document.querySelector("#readerContinueButton");
 
 const DEFAULT_SET_SIZE = 5;
@@ -318,6 +319,7 @@ function init() {
   }
   if (readerFrame) {
     document.documentElement.dataset.readerApp = "";
+    document.documentElement.dataset.readerAppPending = "";
     continueButton.textContent = readerFrame.dataset.readerAppFrame;
     continueButton.addEventListener("click", continueReading);
   }
@@ -366,7 +368,8 @@ function init() {
     showStart();
   }
   void loadQuestionData();
-  void tagChallenge?.loadTermGuides().then((guides) => {
+  if (readerFrame?.readerTermGuides) state.termGuides = readerFrame.readerTermGuides;
+  else void tagChallenge?.loadTermGuides().then((guides) => {
     state.termGuides = guides;
     if (!summaryView.hidden) renderSummary();
   });
@@ -378,8 +381,10 @@ async function loadQuestionData() {
     state.allQuestions = await window.StudyAtlasQuestionData.load();
     state.questionDataStatus = "ready";
     lastQuestionDataRefreshAt = Date.now();
-    void loadQuestionAttemptCounts();
-    updateStartControls();
+    if (!readerFrame) {
+      void loadQuestionAttemptCounts();
+      updateStartControls();
+    }
     if (state.challengeRequested) {
       const challengeQuestionIds = state.pendingChallengeQuestionIds;
       state.challengeRequested = false;
@@ -397,6 +402,11 @@ async function loadQuestionData() {
     recordView.hidden = true;
     updateStartControls();
     console.error(error);
+  } finally {
+    if (readerFrame) {
+      delete document.documentElement.dataset.readerAppPending;
+      readerFrame.dispatchEvent(new Event("atlas:reader-ready"));
+    }
   }
 }
 
@@ -582,7 +592,13 @@ async function initializeApiAvailability() {
 
 async function detectApiAvailability() {
   try {
-    await callSupabaseRpc("get_question_stats", { p_ids: [] });
+    if (readerFrame && state.pendingChallengeQuestionIds.length) {
+      const ids = state.pendingChallengeQuestionIds;
+      readerStats = { ids, request: requestQuestionStats(ids) };
+      await readerStats.request;
+    } else {
+      await callSupabaseRpc("get_question_stats", { p_ids: [] });
+    }
     return true;
   } catch {
     return false;
@@ -872,7 +888,24 @@ function bindStartControls() {
   });
 
   startRecordButton.addEventListener("click", () => openLearningRecord("start", "start"));
-  summaryRecordButton.addEventListener("click", () => openLearningRecord("summary", "summary"));
+  summaryRecordButton.addEventListener("click", async () => {
+    if (window.StudyAtlasQuestionData.isPartial()) {
+      const sessionId = state.sessionId;
+      summaryRecordButton.disabled = true;
+      summaryRecordButton.textContent = "読み込み中…";
+      try {
+        state.allQuestions = await window.StudyAtlasQuestionData.loadCatalog();
+        if (summaryView.hidden || state.sessionId !== sessionId) return;
+      } catch {
+        if (!summaryView.hidden) showSimilarMessage("学習記録を読み込めませんでした。もう一度お試しください。");
+        return;
+      } finally {
+        summaryRecordButton.disabled = false;
+        summaryRecordButton.textContent = "学習記録";
+      }
+    }
+    openLearningRecord("summary", "summary");
+  });
   recordBackButton.addEventListener("click", returnFromLearningRecord);
   recordBottomBackButton.addEventListener("click", returnFromLearningRecord);
   wrongQuestionsButton.addEventListener("click", () => openReviewList("wrong"));
@@ -1966,6 +1999,7 @@ function loadSimilarQuestionsInBackground() {
 }
 
 function scheduleSimilarQuestionsBackgroundLoad() {
+  if (isReaderSession()) return;
   if (similarQuestionsLoader.getCachedData() || similarQuestionsLoader.getPendingRequest()) {
     return;
   }
@@ -2031,7 +2065,16 @@ async function handleSimilarChallengeButtonClick(button, {
   try {
     let similarData;
     try {
-      similarData = await loadSimilarQuestionsInBackground();
+      if (window.StudyAtlasQuestionData.isPartial()) {
+        const sessionId = state.sessionId;
+        [similarData] = await Promise.all([
+          loadSimilarQuestionsInBackground(),
+          window.StudyAtlasQuestionData.loadCatalog().then(questions => { state.allQuestions = questions; }),
+        ]);
+        if (sessionId !== state.sessionId || summaryView.hidden) return;
+      } else {
+        similarData = await loadSimilarQuestionsInBackground();
+      }
     } catch (error) {
       console.error(
         "similar_questions_compact.json の読み込みに失敗しました",
@@ -3174,6 +3217,8 @@ function loadPastChoiceStats(sessionId, questionIds) {
     return state.pastStatsPromise;
   }
 
+  const initial = readerStats;
+  readerStats = null;
   const request = (async () => {
     const available = await state.apiAvailabilityPromise;
     if (!available || state.sessionId !== sessionId) {
@@ -3181,7 +3226,9 @@ function loadPastChoiceStats(sessionId, questionIds) {
     }
     state.pastStatsLoading = true;
     try {
-      const stats = await requestQuestionStats(questionIds);
+      const stats = initial && initial.ids.length === questionIds.length
+        && initial.ids.every((id, i) => id === questionIds[i])
+        ? await initial.request : await requestQuestionStats(questionIds);
       if (state.sessionId !== sessionId) {
         return;
       }
@@ -3391,10 +3438,9 @@ function updateProgressView() {
 
 function scrollToTop({ instant = false } = {}) {
   if (readerFrame) {
-    readerFrame.scrollIntoView({
-      block: "start",
-      behavior: instant || matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-    });
+    // A smooth scroll races the frame shrinking after an explanation closes.
+    // Align the new question immediately so the choices stay under the pointer.
+    readerFrame.scrollIntoView({ block: "start", behavior: "instant" });
     return;
   }
   window.scrollTo({ top: 0, behavior: instant ? "auto" : "smooth" });

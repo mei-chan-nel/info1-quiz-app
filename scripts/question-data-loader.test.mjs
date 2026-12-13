@@ -5,9 +5,10 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("../app/question-data.js", import.meta.url), "utf8");
 
-function createContext(fetchImplementation) {
+function createContext(fetchImplementation, frameElement) {
   const window = {
-    location: { href: "https://example.test/info1-quiz-app/app/" },
+    frameElement,
+    location: { href: "https://example.test/info1-quiz-app/app/?challenge=q-1" },
   };
   const context = vm.createContext({
     URL,
@@ -99,4 +100,62 @@ test("an empty catalog allows a new request instead of caching an unusable resul
   const loader = createContext(async () => ({ ok: true, json: async () => answers.shift() }));
   await assert.rejects(loader.load(), TypeError);
   assert.deepEqual(await loader.load(), [{ id: "q-1" }]);
+});
+
+const readerQuestion = { id: "q-1", stem: "Example", answer_choice_id: "a", choices: [{ choice_id: "a" }] };
+const readerFrame = readerQuestionPool => ({
+  matches: selector => selector === "iframe[data-reader-app-frame]",
+  dataset: { readerPoolSize: "1" },
+  readerQuestionPool,
+});
+
+test("the selected pool serves startup and reports, with a single full-catalog upgrade on demand", async () => {
+  const small = [readerQuestion];
+  const all = [...small, { id: "q-2" }];
+  let requests = 0;
+  const loader = createContext(async () => {
+    requests++;
+    return { ok: true, json: async () => all };
+  }, readerFrame(Promise.resolve(small)));
+  const [startup, quiz, report] = await Promise.all([loader.load(), loader.load(), loader.load()]);
+  assert.equal(startup, small);
+  assert.equal(quiz, small);
+  assert.equal(report, small);
+  assert.equal(loader.isPartial(), true);
+  assert.equal(requests, 0);
+  const [record, similar] = await Promise.all([loader.loadCatalog(), loader.loadCatalog()]);
+  assert.equal(record, all);
+  assert.equal(similar, all);
+  assert.equal(await loader.load(), all);
+  assert.equal(loader.isPartial(), false);
+  assert.equal(requests, 1);
+});
+
+test("unusable reader pools fall back to one shared catalog request", async () => {
+  for (const pool of [null, [], [{}], [{ ...readerQuestion, id: "wrong-id" }], [readerQuestion, readerQuestion]]) {
+    let requests = 0;
+    const loader = createContext(async () => {
+      requests++;
+      return { ok: true, json: async () => [readerQuestion] };
+    }, readerFrame(Promise.resolve(pool)));
+    const [first, second] = await Promise.all([loader.load(), loader.load()]);
+    assert.equal(first, second);
+    assert.equal(first[0].id, "q-1");
+    assert.equal(requests, 1);
+    assert.equal(loader.isPartial(), false);
+  }
+});
+
+test("failed full-catalog upgrades keep the reader questions and can be retried", async () => {
+  const pool = [readerQuestion];
+  let requests = 0;
+  const loader = createContext(async () => {
+    if (++requests === 1) throw Error("offline");
+    return { ok: true, json: async () => [...pool, { id: "q-2" }] };
+  }, readerFrame(Promise.resolve(pool)));
+  await assert.rejects(loader.loadCatalog(), /offline/);
+  assert.equal(await loader.load(), pool);
+  assert.equal(loader.isPartial(), true);
+  assert.equal((await loader.loadCatalog()).length, 2);
+  assert.equal(loader.isPartial(), false);
 });
