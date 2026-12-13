@@ -1,7 +1,7 @@
 {
   "status": "pass",
-  "questions_checked": 1438,
-  "tags_checked": 225,
+  "questions_checked": 1635,
+  "tags_checked": 239,
   "question_html": [
     "index.html",
     "tags.html"
@@ -11,7 +11,7 @@
   "errors": [],
   "warnings": [],
   "checks": [
-    "1,438 complete search records and 225 facet tags",
+    "1,635 complete search records and 239 facet tags",
     "single canonical keyword/tag page with AND filtering and staged DOM creation",
     "all choice IDs, text, and explanations match source data in reverse registration order",
     "legacy tags.html noindex redirect preserving query and hash",

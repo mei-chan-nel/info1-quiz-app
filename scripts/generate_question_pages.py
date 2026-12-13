@@ -486,8 +486,9 @@ def render_tag_filter_page(payload: dict) -> None:
         f'\n    <script src="../assets/question-filter.js?v={SEARCH_ASSET_VERSION}" defer></script>'
     )
     data_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
-    data_version = hashlib.sha256(data_json.encode("utf-8")).hexdigest()[:16]
-    (QUESTIONS_DIR / "filter-data.json").write_text(data_json, encoding="utf-8")
+    data_bytes = data_json.encode("utf-8")
+    data_version = hashlib.sha256(data_bytes).hexdigest()[:16]
+    (QUESTIONS_DIR / "filter-data.json").write_bytes(data_bytes)
     aliases_json = json.dumps(payload["tag_aliases"], ensure_ascii=False, separators=(",", ":"))
     body = f"""{head(title, description, 'questions/index.html', '../', ads=True, extra_head=extra_head)}
   <body>

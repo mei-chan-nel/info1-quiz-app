@@ -7188,5 +7188,990 @@
     "question_id": "center_style_original_202608_0440",
     "field_id": "digital",
     "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0001",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0002",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0003",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0004",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0005",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0006",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0007",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0008",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0009",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0010",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0011",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0012",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0013",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0014",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0015",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0016",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0017",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0018",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0019",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0020",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0021",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0022",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0023",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0024",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0025",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0026",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0027",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0028",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0029",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0030",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0031",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0032",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0033",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0034",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0035",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0036",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0037",
+    "field_id": "algorithm",
+    "field_label": "アルゴリズム"
+  },
+  {
+    "question_id": "center_style_original_202612_0038",
+    "field_id": "algorithm",
+    "field_label": "アルゴリズム"
+  },
+  {
+    "question_id": "center_style_original_202612_0039",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0040",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0041",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0042",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0043",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0044",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0045",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0046",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0047",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0048",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0049",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0050",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0051",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0052",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0053",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0054",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0055",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0056",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0057",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0058",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0059",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0060",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0061",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0062",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0063",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0064",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0065",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0066",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0067",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0068",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0069",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0070",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0071",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0072",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0073",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0074",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0075",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0076",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0077",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0078",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0079",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0080",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0081",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0082",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0083",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0084",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0085",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0086",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0087",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0088",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0089",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0090",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0091",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0092",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0093",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0094",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0095",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0096",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0097",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0098",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0099",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0100",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0101",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0102",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0103",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0104",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0105",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0106",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0107",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0108",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0109",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0110",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0111",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0112",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0113",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0114",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0115",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0116",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0117",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0118",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0119",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0120",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0121",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0122",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0123",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0124",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0125",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0126",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0127",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0128",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0129",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0130",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0131",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0132",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0133",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0134",
+    "field_id": "digital",
+    "field_label": "デジタル表現"
+  },
+  {
+    "question_id": "center_style_original_202612_0135",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0136",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0137",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0138",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0139",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0140",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0141",
+    "field_id": "design",
+    "field_label": "情報デザイン"
+  },
+  {
+    "question_id": "center_style_original_202612_0142",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0143",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0144",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0145",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0146",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0147",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0148",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0149",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0150",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0151",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0152",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0153",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0154",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0155",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0156",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0157",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0158",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0159",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0160",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0161",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0162",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0163",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0164",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0165",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0166",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0167",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0168",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0169",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0170",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0171",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0172",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0173",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0174",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0175",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0176",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0177",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0178",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0179",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0180",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0181",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0182",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0183",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0184",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0185",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0186",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0187",
+    "field_id": "network",
+    "field_label": "ネットワーク"
+  },
+  {
+    "question_id": "center_style_original_202612_0188",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0189",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0190",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0191",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0192",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0193",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0194",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0195",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
+  },
+  {
+    "question_id": "center_style_original_202612_0196",
+    "field_id": "data_db",
+    "field_label": "データ活用・DB"
+  },
+  {
+    "question_id": "center_style_original_202612_0197",
+    "field_id": "society_security",
+    "field_label": "社会・セキュリティ"
   }
 ]

@@ -1,19 +1,19 @@
 # 問題検索の生成・所有範囲
 
-更新日: 2026-09-05
+更新日: 2026-12-13
 
 ## 所有範囲
 
 - `app/`: 学習アプリ本体
-- `data/questions/`: 1,438問のデータ、主分野、スキーマ
+- `data/questions/`: 1,635問のデータ、主分野、スキーマ
 - `questions/index.html`: タグ検索の正規ページ
 - `questions/tags.html`: 旧URL互換スタブ
 - `docs/reports/question-library-build.json`: ポータルサイトマップへ渡す公開ページ情報
 
 ## 現在の生成結果
 
-- 問題: 1,438問、重複掲載0、未掲載0
-- 公開タグ: 225種類（`共通テスト` は検索UIから除外）
+- 問題: 1,635問、重複掲載0、未掲載0
+- 公開タグ: 239種類（`共通テスト` は検索UIから除外）
 - 公開HTML: `questions/index.html` と `questions/tags.html` の2枚
 - 検索: 複数タグのAND条件、URLフラグメント、段階表示、タグ条件からのアプリ出題
 - 表示順: `completed_questions.json` の登録順を反転した新着順
