@@ -29,7 +29,7 @@ import {
   readSimilarReturnContext,
   selectSimilarQuestionIds,
   writeSimilarReturnContext,
-} from "./similar-questions.js";
+} from "./similar-questions.js?v=2026121310";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -129,13 +129,13 @@ const appRecordNavButton = document.querySelector("#appRecordNavButton");
 const appBrandLink = document.querySelector(".app-mini-nav__brand");
 const tagChallenge = window.Info1TagChallenge;
 const readerFrame = window.frameElement?.matches("iframe[data-reader-app-frame]") ? window.frameElement : null;
-let readerStats;
+let statsModule;
 const continueButton = document.querySelector("#readerContinueButton");
 
 const DEFAULT_SET_SIZE = 5;
 const MIN_SET_SIZE = 1;
 const MAX_SET_SIZE = 50;
-const QUESTION_DATA_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const QUESTION_DATA_REFRESH_INTERVAL_MS = window.StudyAtlasQuestionData.refreshInterval;
 const RECORD_LIST_PAGE_SIZE = 10;
 const MAX_SHARED_QUESTIONS = 10;
 const TAG_CHALLENGE_MODE = "tag-search";
@@ -156,6 +156,7 @@ const similarQuestionsUrl = new URL(
 const similarQuestionsLoader = createSimilarQuestionsLoader({
   url: similarQuestionsUrl,
   fetchImpl: (input, init) => window.fetch(input, init),
+  withCache: window.StudyAtlasQuestionData.withCache,
 });
 
 const TEXT = {
@@ -221,10 +222,9 @@ const state = {
   weaknessCountLoading: false,
   weaknessCountError: false,
   apiAvailable: false,
-  apiAvailabilityStatus: "checking",
-  apiAvailabilityPromise: Promise.resolve(false),
   questionAttemptCounts: new Map(),
   questionAttemptStatsStatus: "not_started",
+  questionAttemptStatsExpiresAt: 0,
   questionAttemptStatsPromise: Promise.resolve(null),
   sessionId: 0,
   pastStatsPromise: Promise.resolve(),
@@ -261,7 +261,6 @@ let lastQuestionDataRefreshAt = 0;
 let questionDataRefreshPromise = null;
 let questionDataRefreshPending = false;
 let hasSeenPageShow = false;
-let questionDataWasHidden = false;
 
 function trackAnalyticsEvent(eventName, parameters = {}) {
   if (typeof window.gtag !== "function") {
@@ -364,26 +363,32 @@ function init() {
       entry_point: "direct",
     });
     showLearningRecord();
+    void loadRecordIndex();
+    return;
   } else {
     showStart();
   }
   void loadQuestionData();
+}
+
+function prepareTermGuides() {
   if (readerFrame?.readerTermGuides) state.termGuides = readerFrame.readerTermGuides;
   else void tagChallenge?.loadTermGuides().then((guides) => {
     state.termGuides = guides;
     if (!summaryView.hidden) renderSummary();
   });
-  state.apiAvailabilityPromise = initializeApiAvailability();
 }
 
 async function loadQuestionData() {
+  state.questionDataStatus = "loading";
   try {
     state.allQuestions = await window.StudyAtlasQuestionData.load();
+    state.recordIndex = null;
     state.questionDataStatus = "ready";
-    lastQuestionDataRefreshAt = Date.now();
+    lastQuestionDataRefreshAt = window.StudyAtlasQuestionData.checkedAt || Date.now();
     if (!readerFrame) {
-      void loadQuestionAttemptCounts();
-      updateStartControls();
+      if (!startView.hidden && !state.challengeRequested) void loadQuestionAttemptCounts();
+      if (!startView.hidden) updateStartControls();
     }
     if (state.challengeRequested) {
       const challengeQuestionIds = state.pendingChallengeQuestionIds;
@@ -580,43 +585,16 @@ function retryTagChallengeSession() {
   return beginSession(selectedQuestions, { sessionMode: TAG_CHALLENGE_MODE });
 }
 
-async function initializeApiAvailability() {
-  const available = await detectApiAvailability();
-  state.apiAvailable = available;
-  state.apiAvailabilityStatus = available ? "available" : "unavailable";
-  if (!summaryView.hidden) {
-    renderSummary();
-  }
-  return available;
-}
-
-async function detectApiAvailability() {
-  try {
-    if (readerFrame && state.pendingChallengeQuestionIds.length) {
-      const ids = state.pendingChallengeQuestionIds;
-      readerStats = { ids, request: requestQuestionStats(ids) };
-      await readerStats.request;
-    } else {
-      await callSupabaseRpc("get_question_stats", { p_ids: [] });
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function loadQuestionAttemptCounts() {
+  if (state.questionAttemptStatsStatus === "success" && Date.now() >= state.questionAttemptStatsExpiresAt) {
+    state.questionAttemptStatsStatus = "not_started";
+  }
   if (state.questionAttemptStatsStatus !== "not_started") {
     return state.questionAttemptStatsPromise;
   }
   state.questionAttemptStatsStatus = "loading";
   const questionIds = state.allQuestions.map((question) => String(question.id));
   const request = (async () => {
-    const available = await state.apiAvailabilityPromise;
-    if (!available) {
-      state.questionAttemptStatsStatus = "unavailable";
-      return null;
-    }
     try {
       const attemptCounts = await requestAllQuestionAttemptCounts(questionIds);
       state.questionAttemptCounts = attemptCounts;
@@ -634,28 +612,8 @@ function loadQuestionAttemptCounts() {
 }
 
 async function requestAllQuestionAttemptCounts(questionIds) {
-  const receivedAttemptCounts = new Map();
-  const batchSize = QUESTION_SELECTION_CONFIG.QUESTION_STATS_BATCH_SIZE;
-  for (let start = 0; start < questionIds.length; start += batchSize) {
-    const batchIds = questionIds.slice(start, start + batchSize);
-    const batchIdSet = new Set(batchIds);
-    const stats = await requestQuestionStats(batchIds);
-    for (const [questionId, record] of Object.entries(stats)) {
-      if (!batchIdSet.has(questionId)) {
-        continue;
-      }
-      const attempts = record?.attempts;
-      if (typeof attempts !== "number" || !Number.isFinite(attempts) || attempts < 0) {
-        throw new Error(`Invalid attempts for question ${questionId}`);
-      }
-      receivedAttemptCounts.set(questionId, attempts);
-    }
-  }
-  const attemptCounts = new Map(questionIds.map((questionId) => [questionId, 0]));
-  for (const [questionId, attempts] of receivedAttemptCounts) {
-    attemptCounts.set(questionId, attempts);
-  }
-  return attemptCounts;
+  const stats = await requestQuestionStats(questionIds, { detail: false });
+  return new Map(questionIds.map(id => [id, stats[id]?.attempts ?? 0]));
 }
 
 function isChallengeActive() {
@@ -1097,6 +1055,8 @@ document.addEventListener("keydown", (event) => {
 function showStart() {
   resetSessionState();
   startView.hidden = false;
+  if (state.questionDataStatus === "index") void loadQuestionData();
+  if (!readerFrame && state.questionDataStatus === "ready") void loadQuestionAttemptCounts();
   window.dispatchEvent(new Event("atlas:flush"));
   statusBar.hidden = true;
   questionView.hidden = true;
@@ -1111,7 +1071,7 @@ function showStart() {
   progressText.textContent = `0/${state.setSize}`;
   scrollToTop();
   if (questionDataRefreshPending) {
-    void refreshQuestionData({ bypassInterval: true });
+    void refreshQuestionData();
   }
 }
 
@@ -1161,7 +1121,7 @@ async function startSession() {
   const startingFromSummary = !summaryView.hidden;
   updateStartControls();
   try {
-    const similarData = await loadSimilarQuestionsInBackground();
+    const similarData = await loadSimilarQuestions();
     state.weaknessCountError = false;
     // A user may leave the start/summary screen while the shared loader is pending.
     if (sessionId !== state.sessionId
@@ -1258,6 +1218,7 @@ function beginSession(selectedQuestions, { sessionMode = "standard" } = {}) {
   }
   state.recordPracticeMode = false;
   state.recordReviewMode = false;
+  prepareTermGuides();
   const sessionId = initializeSessionQuestions(selectedQuestions);
   state.sessionMode = sessionMode;
   state.tagChallengeMode = sessionMode === TAG_CHALLENGE_MODE;
@@ -1279,7 +1240,6 @@ function beginSession(selectedQuestions, { sessionMode = "standard" } = {}) {
   renderQuestion();
   // Mounting the frame must not interrupt the reader's scroll animation.
   if (!isReaderSession()) scrollToTop();
-  scheduleSimilarQuestionsBackgroundLoad();
   loadPastChoiceStats(sessionId, state.sessionQuestions.map((question) => question.id));
   return true;
 }
@@ -1392,7 +1352,7 @@ function updateQuestionPoolCount(pool) {
   questionCount.classList.toggle("metric-loading", !state.weaknessCountError);
   if (state.weaknessCountLoading || state.weaknessCountError) return null;
   state.weaknessCountLoading = true;
-  void loadSimilarQuestionsInBackground()
+  void loadSimilarQuestions()
     .catch((error) => {
       state.weaknessCountError = true;
       console.warn("苦手重点の対象数を取得できませんでした。", error);
@@ -1690,7 +1650,6 @@ async function showSummary() {
   recordCumulativeResults();
   renderSummary();
   scrollToTop();
-  scheduleSimilarQuestionsBackgroundLoad();
   const submission = createResponseSubmission();
   if (submission) {
     void submitResponseSubmission(submission);
@@ -1788,19 +1747,11 @@ function bindQuestionDataLifecycle() {
     const isRestoredPage = event.persisted || hasSeenPageShow;
     hasSeenPageShow = true;
     if (isRestoredPage) {
-      void refreshQuestionData({ bypassInterval: true });
+      void refreshQuestionData();
     }
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") {
-      questionDataWasHidden = true;
-      return;
-    }
-    if (document.visibilityState === "visible") {
-      const bypassInterval = questionDataWasHidden;
-      questionDataWasHidden = false;
-      void refreshQuestionData({ bypassInterval });
-    }
+    if (document.visibilityState === "visible") void refreshQuestionData();
   });
 }
 
@@ -1813,16 +1764,17 @@ function isQuestionDataRefreshSafe() {
     && !state.recordReviewMode;
 }
 
-function refreshQuestionData({ bypassInterval = false } = {}) {
+function refreshQuestionData() {
+  const age = Date.now() - lastQuestionDataRefreshAt;
+  if (age >= 0 && age < QUESTION_DATA_REFRESH_INTERVAL_MS) {
+    if (!startView.hidden && isQuestionDataRefreshSafe() && state.questionAttemptStatsStatus === "success") {
+      void loadQuestionAttemptCounts();
+    }
+    return Promise.resolve(state.allQuestions);
+  }
   if (!isQuestionDataRefreshSafe()) {
     questionDataRefreshPending = state.questionDataStatus === "ready";
     return Promise.resolve(null);
-  }
-  if (
-    !bypassInterval
-    && Date.now() - lastQuestionDataRefreshAt < QUESTION_DATA_REFRESH_INTERVAL_MS
-  ) {
-    return Promise.resolve(state.allQuestions);
   }
   if (questionDataRefreshPromise) {
     return questionDataRefreshPromise;
@@ -1832,8 +1784,12 @@ function refreshQuestionData({ bypassInterval = false } = {}) {
   questionDataRefreshPromise = window.StudyAtlasQuestionData.refresh()
     .then((questions) => {
       state.allQuestions = questions;
-      lastQuestionDataRefreshAt = Date.now();
-      updateStartControls();
+      lastQuestionDataRefreshAt = window.StudyAtlasQuestionData.checkedAt || Date.now();
+      state.questionAttemptStatsStatus = "not_started";
+      if (!startView.hidden) {
+        void loadQuestionAttemptCounts();
+        updateStartControls();
+      }
       if (!recordView.hidden) renderLearningRecord();
       if (!wrongView.hidden) renderWrongQuestions();
       if (!checkedView.hidden) renderCheckedQuestions();
@@ -1994,25 +1950,8 @@ function renderSummarySimilarAction(questionId) {
   `;
 }
 
-function loadSimilarQuestionsInBackground() {
+function loadSimilarQuestions() {
   return similarQuestionsLoader.load();
-}
-
-function scheduleSimilarQuestionsBackgroundLoad() {
-  if (isReaderSession()) return;
-  if (similarQuestionsLoader.getCachedData() || similarQuestionsLoader.getPendingRequest()) {
-    return;
-  }
-  const startLoading = () => {
-    void loadSimilarQuestionsInBackground().catch(() => {
-      // A button click retries the request and presents the user-facing error.
-    });
-  };
-  if (typeof window.requestAnimationFrame === "function") {
-    window.requestAnimationFrame(startLoading);
-  } else {
-    window.setTimeout(startLoading, 0);
-  }
 }
 
 function getCurrentDetailSimilarSource() {
@@ -2068,12 +2007,12 @@ async function handleSimilarChallengeButtonClick(button, {
       if (window.StudyAtlasQuestionData.isPartial()) {
         const sessionId = state.sessionId;
         [similarData] = await Promise.all([
-          loadSimilarQuestionsInBackground(),
+          loadSimilarQuestions(),
           window.StudyAtlasQuestionData.loadCatalog().then(questions => { state.allQuestions = questions; }),
         ]);
         if (sessionId !== state.sessionId || summaryView.hidden) return;
       } else {
-        similarData = await loadSimilarQuestionsInBackground();
+        similarData = await loadSimilarQuestions();
       }
     } catch (error) {
       console.error(
@@ -2289,6 +2228,7 @@ function restoreSessionSnapshot(snapshot) {
   state.pastStatsPromise = Promise.resolve();
   state.pastStatsLoading = false;
   state.pastStatsLoaded = Object.keys(state.pastChoiceStats).length > 0;
+  state.apiAvailable = state.pastStatsLoaded;
   state.sessionSummaryRecorded = Boolean(snapshot.sessionSummaryRecorded);
   state.sessionMode = typeof snapshot.sessionMode === "string" ? snapshot.sessionMode : "standard";
   state.tagChallengeMode = state.sessionMode === TAG_CHALLENGE_MODE;
@@ -2381,7 +2321,6 @@ function restoreSimilarSourceContext(returnContext) {
     setStatus.textContent = TEXT.result;
     setSummaryActionsDisabled(false);
     renderSummary();
-    scheduleSimilarQuestionsBackgroundLoad();
     return true;
   }
   return restoreRecordDetailFromSimilar(returnContext);
@@ -2604,6 +2543,45 @@ window.addEventListener("atlas:applied", ({ detail }) => {
   if (!solvedView.hidden) renderSolvedQuestions();
 });
 
+// A record summary needs only membership and primary field, never question text.
+async function loadRecordIndex() {
+  state.questionDataStatus = "index";
+  setReviewBusy(true);
+  try {
+    const url = "../questions/record-index.json";
+    const index = await window.StudyAtlasQuestionData.withCache(url, async cache => {
+      const response = await fetch(url, {
+        cache,
+        signal: globalThis.AbortSignal?.timeout?.(5000),
+      });
+      if (!response.ok) throw Error("Record index unavailable");
+      const groups = Object.entries(await response.json());
+      const index = groups.flatMap(([field, ids]) => {
+        if (!Array.isArray(ids) || !ids.every(id => typeof id === "string" && id)) {
+          throw new window.StudyAtlasQuestionData.InvalidCatalog("Invalid record index");
+        }
+        return ids.map(id => ({ id, field_ids: [field] }));
+      });
+      if (!index.length) throw new window.StudyAtlasQuestionData.InvalidCatalog("Empty record index");
+      return index;
+    });
+    if (state.questionDataStatus !== "index") return;
+    state.recordIndex = index;
+    renderLearningRecord();
+  } catch {
+    if (state.questionDataStatus === "index") await loadQuestionData();
+  } finally {
+    setReviewBusy(false);
+  }
+}
+
+function setReviewBusy(busy) {
+  recordView.setAttribute("aria-busy", String(busy));
+  for (const button of [wrongQuestionsButton, checkedQuestionsButton, solvedQuestionsButton]) {
+    button.disabled = busy;
+  }
+}
+
 function showLearningRecord() {
   startView.hidden = true;
   statusBar.hidden = true;
@@ -2642,7 +2620,8 @@ function returnFromLearningRecord() {
 }
 
 function renderLearningRecord() {
-  const summary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
+  const questions = state.recordIndex ?? state.allQuestions;
+  const summary = learningRecord.summarize(questions, FIELD_DEFINITIONS);
   streakMessage.textContent = summary.streak > 0 ? `${summary.streak}日連続学習中` : "学習を始めると連続日数が記録されます";
   recordMetrics.innerHTML = [
     ["累計回答数", `${summary.attempts}回`],
@@ -2673,7 +2652,16 @@ function renderLearningRecord() {
   solvedQuestionsButton.textContent = `解いた問題（${summary.solvedQuestionIds.length}）`;
 }
 
-function openReviewList(listType) {
+async function openReviewList(listType) {
+  if (state.questionDataStatus === "index") {
+    setReviewBusy(true);
+    try {
+      await loadQuestionData();
+    } finally {
+      setReviewBusy(false);
+    }
+    if (recordView.hidden || state.questionDataStatus !== "ready") return;
+  }
   trackAnalyticsEvent("review_list_view", {
     list_type: listType,
   });
@@ -2973,7 +2961,6 @@ function startRecordListQuestion(
   setStatus.textContent = state.recordPracticeMode ? "復習中" : "解説閲覧中";
   renderQuestion();
   scrollToTop({ instant: true });
-  scheduleSimilarQuestionsBackgroundLoad();
   if (state.recordPracticeMode) {
     loadPastChoiceStats(sessionId, [question.id]);
   }
@@ -3025,6 +3012,7 @@ function captureRecordListSnapshot() {
     pastStatsPromise: state.pastStatsPromise,
     pastStatsLoading: state.pastStatsLoading,
     pastStatsLoaded: state.pastStatsLoaded,
+    apiAvailable: state.apiAvailable,
     sessionSummaryRecorded: state.sessionSummaryRecorded,
     responseSubmission: state.responseSubmission,
     outOfScopeSubmission: state.outOfScopeSubmission,
@@ -3115,9 +3103,8 @@ function formatAnswerDateOnly(timestamp) {
 }
 
 function renderChoiceStats(question, selectedChoice, correctChoice) {
-  const shared = state.pastChoiceStats[question.id];
-  const showSharedStats = state.apiAvailable && hasChoiceStats(shared, question);
-  const stats = showSharedStats ? getDisplayChoiceStats(question.id) : null;
+  const stats = getDisplayChoiceStats(question.id);
+  const showSharedStats = state.apiAvailable && hasChoiceStats(stats, question);
   const attempts = Number(stats?.attempts || 0);
   const choiceCounts = stats?.choices || {};
   const rows = question.choices
@@ -3151,7 +3138,7 @@ function renderChoiceStats(question, selectedChoice, correctChoice) {
     })
     .join("");
   const listClass = showSharedStats ? "choice-stat-list" : "choice-stat-list session-review";
-  const waiting = state.apiAvailabilityStatus === "checking" || state.pastStatsLoading;
+  const waiting = state.pastStatsLoading;
   const statsNote = showSharedStats ? "" : `<p class="shared-stats-disabled">${waiting ? "集計中…" : TEXT.statsUnavailable}</p>`;
   return `<div class="${listClass}" aria-label="選択肢">${rows}</div>${statsNote}`;
 }
@@ -3217,21 +3204,15 @@ function loadPastChoiceStats(sessionId, questionIds) {
     return state.pastStatsPromise;
   }
 
-  const initial = readerStats;
-  readerStats = null;
+  state.apiAvailable = false;
+  state.pastStatsLoading = true;
   const request = (async () => {
-    const available = await state.apiAvailabilityPromise;
-    if (!available || state.sessionId !== sessionId) {
-      return;
-    }
-    state.pastStatsLoading = true;
     try {
-      const stats = initial && initial.ids.length === questionIds.length
-        && initial.ids.every((id, i) => id === questionIds[i])
-        ? await initial.request : await requestQuestionStats(questionIds);
+      const stats = await requestQuestionStats(questionIds);
       if (state.sessionId !== sessionId) {
         return;
       }
+      state.apiAvailable = true;
       state.pastChoiceStats = stats;
       state.pastStatsLoaded = true;
     } catch (error) {
@@ -3248,7 +3229,7 @@ function loadPastChoiceStats(sessionId, questionIds) {
 }
 
 function createResponseSubmission() {
-  if (state.responseSubmission || state.apiAvailabilityStatus === "unavailable") {
+  if (state.responseSubmission) {
     return state.responseSubmission;
   }
   const responses = state.responses
@@ -3258,8 +3239,6 @@ function createResponseSubmission() {
     return null;
   }
   const submission = {
-    sessionId: state.sessionId,
-    questionIds: state.sessionQuestions.map((question) => question.id),
     responses,
     pastStatsPromise: state.pastStatsPromise,
     promise: null,
@@ -3273,64 +3252,23 @@ function createResponseSubmission() {
 function submitResponseSubmission(submission) {
   if (!submission) return;
   return submission.promise ??= (async () => {
-    if (!await state.apiAvailabilityPromise) return;
     try {
       // Keep the initial server snapshot separate from this session's answers.
       await submission.pastStatsPromise;
+      const submittedAt = Date.now();
       await postResults({ responses: submission.responses, outOfScopeReports: [] });
-      void replaceWithLatestChoiceStats(submission);
+      // The visible summary already adds sessionChoiceStats exactly once.
+      // Update the shared snapshot only for future sessions.
+      const shared = await statsModule;
+      await shared?.applySubmittedAnswers?.(submission.responses, submittedAt).catch(() => {});
     } catch (error) {
       console.error("回答結果の送信を確認できませんでした。", error);
     }
   })();
 }
 
-async function replaceWithLatestChoiceStats(submission) {
-  try {
-    const latestStats = await requestQuestionStats(submission.questionIds);
-    mergeLatestQuestionAttemptCounts(latestStats);
-    if (state.sessionId !== submission.sessionId) {
-      return;
-    }
-    state.pastChoiceStats = latestStats;
-    state.sessionChoiceStats = {};
-    state.pastStatsLoaded = true;
-    if (!summaryView.hidden) {
-      renderSummary();
-    }
-  } catch (error) {
-    if (state.sessionId === submission.sessionId) {
-      state.pastChoiceStats = {};
-      state.pastStatsLoaded = false;
-      if (!summaryView.hidden) renderSummary();
-    }
-    console.error("送信後の選択肢別統計を取得できませんでした。", error);
-  }
-}
-
-function mergeLatestQuestionAttemptCounts(stats) {
-  if (state.questionAttemptStatsStatus !== "success") {
-    return;
-  }
-  for (const [questionId, record] of Object.entries(stats || {})) {
-    const serverAttempts = record?.attempts;
-    const localAttempts = Number(state.questionAttemptCounts.get(questionId));
-    if (
-      typeof serverAttempts !== "number" ||
-      !Number.isFinite(serverAttempts) ||
-      serverAttempts < 0 ||
-      !Number.isFinite(localAttempts) ||
-      localAttempts < 0
-    ) {
-      console.warn(`問題 ${questionId} の最新回答回数が不正なため、ローカル値を維持します。`);
-      continue;
-    }
-    state.questionAttemptCounts.set(questionId, Math.max(localAttempts, serverAttempts));
-  }
-}
-
 function createOutOfScopeSubmission() {
-  if (state.outOfScopeSubmission || state.apiAvailabilityStatus === "unavailable") {
+  if (state.outOfScopeSubmission) {
     return state.outOfScopeSubmission;
   }
   const outOfScopeReports = Object.entries(state.outOfScopeReports)
@@ -3351,7 +3289,6 @@ function commitOutOfScopeReports() {
   const submission = createOutOfScopeSubmission();
   if (!submission) return;
   return submission.promise ??= (async () => {
-    if (!await state.apiAvailabilityPromise) return;
     try {
       await postResults({ responses: [], outOfScopeReports: submission.outOfScopeReports });
     } catch (error) {
@@ -3398,15 +3335,31 @@ async function postResults(payload) {
   });
 }
 
-async function requestQuestionStats(questionIds) {
-  if (!questionIds.length) {
-    return {};
+async function requestQuestionStats(ids, { detail = true } = {}) {
+  if (!ids.length) return {};
+  // Keep standalone previews and staggered deployments usable without the portal.
+  statsModule ??= import("../../assets/question-stats.mjs").catch(() => null);
+  const shared = await statsModule;
+  if (shared) {
+    const { records, expiresAt } = await shared.readQuestionStats(ids, { detail });
+    if (!detail) state.questionAttemptStatsExpiresAt = expiresAt;
+    return Object.fromEntries(records);
   }
-  const payload = await callSupabaseRpc("get_question_stats", { p_ids: questionIds });
-  if (!payload?.questions || typeof payload.questions !== "object" || Array.isArray(payload.questions)) {
-    throw new Error("Invalid question stats response");
+  if (!detail) state.questionAttemptStatsExpiresAt = Date.now() + 23 * 3600000;
+  const stats = Object.create(null);
+  const size = QUESTION_SELECTION_CONFIG.QUESTION_STATS_BATCH_SIZE;
+  for (let start = 0; start < ids.length; start += size) {
+    const batch = ids.slice(start, start + size);
+    const payload = await callSupabaseRpc("get_question_stats", { p_ids: batch });
+    if (!payload?.questions || typeof payload.questions !== "object" || Array.isArray(payload.questions)) {
+      throw new Error("Invalid question stats response");
+    }
+    for (const id of batch) {
+      const record = payload.questions[id];
+      if (record && Number.isSafeInteger(record.attempts) && record.attempts >= 0) stats[id] = record;
+    }
   }
-  return payload.questions;
+  return stats;
 }
 
 async function callSupabaseRpc(functionName, body) {

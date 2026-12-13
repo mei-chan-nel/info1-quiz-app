@@ -1,7 +1,51 @@
 (() => {
   "use strict";
 
-  const questionUrl = new URL("../data/questions/completed_questions.json", window.location.href).href;
+  const questionUrl = new URL("../data/questions/completed_questions.json", globalThis.document?.currentScript?.src || window.location.href).href;
+  const refreshInterval = 7 * 24 * 60 * 60 * 1000;
+  const timestamps = new Map();
+
+  // Coordinate the app and the map using the absolute data URL. Only the
+  // validation time is stored here. The response stays in the HTTP cache.
+  async function withCache(input, read, force = false) {
+    const key = "studyAtlasCatalogChecked:v1:" + new URL(input, window.location.href).href;
+    const run = async () => {
+      let last = timestamps.get(key) || 0;
+      try {
+        const stored = Number(window.localStorage.getItem(key));
+        if (Number.isFinite(stored) && stored > last) last = stored;
+      } catch { /* Storage is optional. */ }
+      const age = Date.now() - last;
+      const reuse = !force && last > 0 && age >= 0 && age < refreshInterval;
+      if (reuse) {
+        timestamps.set(key, last);
+        try {
+          return await read("force-cache");
+        } catch (error) {
+          // Only bypass the cache for unusable content, never retry a network error here.
+          if (!(error instanceof SyntaxError || error instanceof InvalidCatalog)) throw error;
+        }
+      }
+      const result = await read(force || last ? "no-cache" : "default");
+      const now = Date.now();
+      timestamps.set(key, now);
+      try { window.localStorage.setItem(key, String(now)); } catch { /* Optional. */ }
+      return result;
+    };
+    const locks = globalThis.navigator?.locks;
+    if (!locks) return run();
+    let started = false;
+    try {
+      return await locks.request(key, () => {
+        started = true;
+        return run();
+      });
+    } catch (error) {
+      if (started) throw error;
+      return run();
+    }
+  }
+  class InvalidCatalog extends TypeError {}
   const frame = window.frameElement;
   let pool = frame?.matches("iframe[data-reader-app-frame]") && frame.readerQuestionPool;
   let partial = false;
@@ -36,38 +80,48 @@
     return requestLatestQuestions();
   };
 
-  const refresh = () => requestLatestQuestions();
+  const refresh = () => requestLatestQuestions(true);
 
-  const requestLatestQuestions = () => {
-    if (pendingRequest) {
-      return pendingRequest;
+  async function download(cache) {
+    const response = await fetch(questionUrl, { cache, signal: globalThis.AbortSignal?.timeout?.(30000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const questions = await response.json();
+    if (!Array.isArray(questions) || !questions.length) {
+      throw new InvalidCatalog("問題データの形式が正しくありません。");
     }
+    return questions;
+  }
 
-    // Allow the browser to reuse the body after validating it with the server.
-    pendingRequest = fetch(questionUrl, { cache: "no-cache", signal: globalThis.AbortSignal?.timeout?.(30000) })
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
+  async function getCatalog(force) {
+    const questions = await withCache(questionUrl, async cache => {
+      const data = await download(cache);
+      // A newly published shared link can refer to a question outside the old catalog.
+      if (cache === "force-cache") {
+        const ids = new URL(window.location.href).searchParams.get("challenge")?.split(",").filter(Boolean);
+        if (ids?.length) {
+          const available = new Set(data.map(q => String(q.id)));
+          if (ids.some(id => !available.has(id))) throw new InvalidCatalog("共有問題のデータを確認します。");
         }
-        return response.json();
-      })
-      .then((questions) => {
-        if (!Array.isArray(questions) || !questions.length) {
-          throw new TypeError("問題データの形式が正しくありません。");
-        }
-        partial = false;
-        cachedQuestions = questions;
-        return cachedQuestions;
-      })
-      .finally(() => {
-        pendingRequest = null;
-      });
+      }
+      return data;
+    }, force);
+    partial = false;
+    cachedQuestions = questions;
+    return questions;
+  }
+
+  const requestLatestQuestions = (force = false) => {
+    pendingRequest ??= getCatalog(force).finally(() => { pendingRequest = null; });
     return pendingRequest;
   };
 
   window.StudyAtlasQuestionData = Object.freeze({
     load,
     refresh,
+    refreshInterval,
+    withCache,
+    InvalidCatalog,
+    get checkedAt() { return timestamps.get("studyAtlasCatalogChecked:v1:" + questionUrl) || 0; },
     isPartial: () => partial,
     async loadCatalog() {
       const questions = await load();

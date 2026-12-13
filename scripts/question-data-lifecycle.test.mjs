@@ -13,13 +13,11 @@ function extractFunction(name, nextName) {
   return match[0].trim();
 }
 
-test("page restoration and background return trigger revalidation", () => {
+test("page and tab restoration use the same freshness check", () => {
   const source = extractFunction("bindQuestionDataLifecycle", "isQuestionDataRefreshSafe");
   assert.match(source, /addEventListener\("pageshow"/);
-  assert.match(source, /event\.persisted \|\| hasSeenPageShow/);
   assert.match(source, /addEventListener\("visibilitychange"/);
-  assert.match(source, /document\.visibilityState === "hidden"/);
-  assert.match(source, /refreshQuestionData\(\{ bypassInterval \}\)/);
+  assert.doesNotMatch(source, /bypassInterval/);
 });
 
 test("question data replacement is deferred during a learning session", async () => {
@@ -49,6 +47,7 @@ test("question data replacement is deferred during a learning session", async ()
   };
   const factory = new Function(
     "state",
+    "startView",
     "questionView",
     "summaryView",
     "recordView",
@@ -63,6 +62,7 @@ test("question data replacement is deferred during a learning session", async ()
     "renderSolvedQuestions",
     "QUESTION_DATA_REFRESH_INTERVAL_MS",
     `let lastQuestionDataRefreshAt = 0;
+function loadQuestionAttemptCounts() {}
 let questionDataRefreshPromise = null;
 let questionDataRefreshPending = false;
 ${safeSource}
@@ -71,6 +71,7 @@ return { refreshQuestionData, isPending: () => questionDataRefreshPending };`,
   );
   const api = factory(
     state,
+    { hidden: false },
     questionView,
     summaryView,
     hiddenView,
@@ -83,16 +84,18 @@ return { refreshQuestionData, isPending: () => questionDataRefreshPending };`,
     () => {},
     () => {},
     () => {},
-    300000,
+    7 * 86400000,
   );
 
-  assert.equal(await api.refreshQuestionData({ bypassInterval: true }), null);
+  assert.equal(await api.refreshQuestionData(), null);
   assert.equal(api.isPending(), true);
   assert.equal(refreshCalls, 0);
   assert.equal(state.allQuestions, oldQuestions);
 
   questionView.hidden = true;
-  assert.equal(await api.refreshQuestionData({ bypassInterval: true }), newQuestions);
+  assert.equal(await api.refreshQuestionData(), newQuestions);
+  assert.equal(refreshCalls, 1);
+  await api.refreshQuestionData();
   assert.equal(refreshCalls, 1);
   assert.equal(controlUpdates, 1);
   assert.equal(state.allQuestions, newQuestions);

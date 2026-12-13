@@ -146,7 +146,7 @@ test("pending weakness preparation is guarded, retryable on failure and cannot s
   const startView = { hidden: false };
   const summaryView = { hidden: true };
   const start = new Function("state", "startView", "summaryView", "updateQuestionModeAvailability",
-    "getQuestionModeValue", "updateStartControls", "loadSimilarQuestionsInBackground",
+    "getQuestionModeValue", "updateStartControls", "loadSimilarQuestions",
     "buildWeaknessWeights", "learningRecord", "startSelectedSession", "showSimilarMessage", "console",
     `${extract("startSession")}\nreturn startSession;`)(state, startView, summaryView,
     () => {}, () => "weakness", () => {},

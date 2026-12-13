@@ -19,20 +19,11 @@ function extractFunction(name, nextName) {
   return match[0];
 }
 
-test("similar data loading begins after the first question is rendered", () => {
-  const beginSession = extractFunction("beginSession", "renderFieldFilters");
-  assert.ok(beginSession.indexOf("renderQuestion();") >= 0);
-  assert.ok(
-    beginSession.indexOf("scheduleSimilarQuestionsBackgroundLoad();")
-      > beginSession.indexOf("renderQuestion();"),
-  );
-
-  const recordDetail = extractFunction("startRecordListQuestion", "finishRecordPractice");
-  assert.ok(
-    recordDetail.indexOf("scheduleSimilarQuestionsBackgroundLoad();")
-      > recordDetail.indexOf("renderQuestion();"),
-  );
-  assert.match(appSource, /renderSummary\(\);\s*\n\s*scrollToTop\(\);\s*\n\s*scheduleSimilarQuestionsBackgroundLoad\(\);/);
+test("similar data is loaded by explicit practice or weakness mode only", () => {
+  for (const [name, next] of [["beginSession", "renderFieldFilters"], ["startRecordListQuestion", "finishRecordPractice"], ["showSummary", "updateChatGPTQuestionButton"]]) {
+    assert.doesNotMatch(extractFunction(name, next), /loadSimilarQuestions|similarQuestionsLoader.load/);
+  }
+  assert.match(appSource, /similarData = await loadSimilarQuestions\(\)/);
 });
 
 test("the loader shares cached data and the in-flight Promise and clears failures", () => {

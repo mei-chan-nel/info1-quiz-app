@@ -186,8 +186,7 @@
     }
     termGuidesPromise = new Promise((resolve) => {
       const script = document.createElement("script");
-      // Fetch the current published registry once per page, bypassing old browser caches.
-      script.src = `${TERM_GUIDES_URL}?v=${Date.now()}`;
+      script.src = TERM_GUIDES_URL;
       script.defer = true;
       script.addEventListener("load", () => resolve(window.StudyAtlasTermGuides || {}), { once: true });
       script.addEventListener("error", () => resolve({}), { once: true });

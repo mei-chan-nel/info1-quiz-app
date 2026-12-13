@@ -21,7 +21,7 @@ test("concurrent similar-data consumers share one request and reuse cached data"
   let resolveFetch;
   const fetchImpl = (_url, init) => {
     fetchCount += 1;
-    assert.equal(init.cache, "no-store");
+    assert.equal(init.cache, "default");
     return new Promise((resolve) => {
       resolveFetch = resolve;
     });

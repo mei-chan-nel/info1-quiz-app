@@ -5,14 +5,16 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("../app/question-data.js", import.meta.url), "utf8");
 
-function createContext(fetchImplementation, frameElement) {
+function createContext(fetchImplementation, frameElement, options = {}) {
   const window = {
     frameElement,
+    localStorage: options.storage,
     location: { href: "https://example.test/info1-quiz-app/app/?challenge=q-1" },
   };
   const context = vm.createContext({
     URL,
     TypeError,
+    Date: { now: options.now ?? Date.now },
     fetch: fetchImplementation,
     window,
   });
@@ -58,7 +60,7 @@ test("refresh performs one HTTP revalidation and replaces the cached array", asy
   assert.deepEqual(await loader.load(), [{ id: "old" }]);
   const [firstConsumer, secondConsumer] = await Promise.all([loader.refresh(), loader.refresh()]);
   assert.equal(fetchCount, 2);
-  assert.deepEqual(cacheModes, ["no-cache", "no-cache"]);
+  assert.deepEqual(cacheModes, ["default", "no-cache"]);
   assert.equal(firstConsumer, secondConsumer);
   assert.deepEqual(await loader.load(), [{ id: "old" }, { id: "new" }]);
 });
@@ -158,4 +160,41 @@ test("failed full-catalog upgrades keep the reader questions and can be retried"
   assert.equal(loader.isPartial(), true);
   assert.equal((await loader.loadCatalog()).length, 2);
   assert.equal(loader.isPartial(), false);
+});
+
+test("catalog checks are seven days apart across page loads, with no sliding expiry", async () => {
+  const modes = [];
+  const stored = new Map();
+  let now = 10000;
+  const open = () => createContext(async (_, {cache}) => {
+    modes.push(cache);
+    return {ok: true, json: async () => [{id: "q-1"}]};
+  }, null, {
+    now: () => now,
+    storage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) },
+  });
+  const first = open();
+  await first.load();
+  assert.equal(first.refreshInterval, 7 * 86400000);
+  now += first.refreshInterval - 1;
+  const within = open();
+  await within.load();
+  assert.equal(within.checkedAt, first.checkedAt);
+  now++;
+  const expired = open();
+  await expired.load();
+  assert.equal(expired.checkedAt, now);
+  assert.deepEqual(modes, ["default", "force-cache", "no-cache"]);
+});
+
+test("a challenge absent from the cached catalog triggers one immediate revalidation", async () => {
+  const modes = [];
+  const loader = createContext(async (_, { cache }) => {
+    modes.push(cache);
+    return {ok: true, json: async () => [{id: cache === "no-cache" ? "q-1" : "other"}]};
+  }, null, {now: () => 4000, storage: {getItem: () => "1000", setItem() { throw Error("blocked"); }}});
+  const [one, two] = await Promise.all([loader.load(), loader.load()]);
+  assert.equal(one, two);
+  assert.equal(one[0].id, "q-1");
+  assert.deepEqual(modes, ["force-cache", "no-cache"]);
 });

@@ -30,6 +30,7 @@
   let fields = [...defaultFields];
   let cards = [];
   let dataPromise = null;
+  let retry = false;
   let renderVersion = 0;
   let currentMatches = [];
   let renderedCount = 0;
@@ -39,7 +40,8 @@
 
   function loadData() {
     if (!dataPromise) {
-      dataPromise = fetch(root.dataset.filterData)
+      // The generated URL includes a digest of the entire index.
+      dataPromise = fetch(root.dataset.filterData, { cache: retry ? "no-cache" : "force-cache" })
         .then((response) => {
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           return response.json();
@@ -54,7 +56,7 @@
             },
           }));
         })
-        .catch((error) => { dataPromise = null; throw error; });
+        .catch((error) => { retry = true; dataPromise = null; throw error; });
     }
     return dataPromise;
   }

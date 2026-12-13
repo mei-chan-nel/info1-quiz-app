@@ -151,6 +151,15 @@ def main() -> int:
     html_names = sorted(path.name for path in questions_dir.glob("*.html"))
     if html_names != ["index.html", "tags.html"]:
         errors.append(f"questions/: expected index.html plus compatibility tags.html, found {html_names}")
+    try:
+        index = json.loads((questions_dir / "record-index.json").read_text(encoding="utf-8"))
+        expected_index = {}
+        for question in questions:
+            expected_index.setdefault(question["field_ids"][0], []).append(question["id"])
+        if index != expected_index:
+            errors.append("record-index.json: question IDs or primary fields differ from source")
+    except (OSError, json.JSONDecodeError) as exc:
+        errors.append(f"questions/record-index.json: {exc}")
     data_path = questions_dir / "filter-data.json"
     try:
         payload = json.loads(data_path.read_text(encoding="utf-8"))

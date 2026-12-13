@@ -35,7 +35,7 @@ test("term registry shares one request and its result across consumers", async (
   const pending = load();
   assert.equal(load(), pending);
   assert.equal(scripts.length, 1);
-  assert.equal(scripts[0].src, "/assets/term-guides.js?v=1000");
+  assert.equal(scripts[0].src, "/assets/term-guides.js");
   window.StudyAtlasTermGuides = Object.freeze({ DNS: { url: "/terms/dns/" } });
   scripts[0].fire("load");
   assert.equal(await pending, window.StudyAtlasTermGuides);
@@ -43,7 +43,7 @@ test("term registry shares one request and its result across consumers", async (
   assert.equal(scripts.length, 1);
 });
 
-test("reloading the page fetches the updated registry with a new cache key", async () => {
+test("the stable registry URL can be revalidated across pages", async () => {
   const first = createLoader(1000);
   const firstRequest = first.load();
   first.window.StudyAtlasTermGuides = { DNS: { url: "/terms/dns/" } };
@@ -53,7 +53,7 @@ test("reloading the page fetches the updated registry with a new cache key", asy
   const second = createLoader(2000);
   second.window.StudyAtlasTermGuides = first.window.StudyAtlasTermGuides;
   const secondRequest = second.load();
-  assert.notEqual(second.scripts[0].src, first.scripts[0].src);
+  assert.equal(second.scripts[0].src, first.scripts[0].src);
   second.window.StudyAtlasTermGuides = { ...first.window.StudyAtlasTermGuides, URL: { url: "/terms/url/" } };
   second.scripts[0].fire("load");
   assert.equal((await secondRequest).URL.url, "/terms/url/");

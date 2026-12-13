@@ -205,7 +205,7 @@ def head(
         ad_script = (
             f'\n    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={ADSENSE_CLIENT}" '
             'crossorigin="anonymous"></script>'
-            f'\n    <script src="{prefix}../assets/manual-ads.js?v=2026080901" defer></script>'
+            f'\n    <script src="{prefix}../assets/manual-ads.js?v=2026120101" defer></script>'
         )
     canonical_url = canonical(path)
     return f"""<!doctype html>
@@ -234,7 +234,7 @@ def head(
     <meta name="twitter:image:alt" content="{OG_IMAGE_ALT}" />
     <link rel="canonical" href="{esc(canonical_url)}" />
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="{prefix}../assets/site.css?v=2026110906" />{ad_script}{extra_head}
+    <link rel="stylesheet" href="{prefix}../assets/site.css?v=2026121103" />{ad_script}{extra_head}
   </head>"""
 
 
@@ -287,7 +287,7 @@ def footer(prefix: str) -> str:
       </div>
       <p class="copyright"><small>&copy; 2026 めいちゃんねる</small></p>
     </footer>
-    <script src="{portal_prefix}assets/site-header.js?v=2026101201"></script>
+    <script src="{portal_prefix}assets/site-header.js?v=20261101-nav-order"></script>
   </body>
 </html>
 """
@@ -482,8 +482,8 @@ def render_tag_filter_page(payload: dict) -> None:
     )
     extra_head = (
         f'\n    <link rel="stylesheet" href="../assets/question-search.css?v={SEARCH_ASSET_VERSION}" />'
-        f'\n    <script src="../app/tag-challenge.js?v={SEARCH_ASSET_VERSION}" defer></script>'
-        f'\n    <script src="../assets/question-filter.js?v={SEARCH_ASSET_VERSION}" defer></script>'
+        f'\n    <script src="../app/tag-challenge.js?v=2026121310" defer></script>'
+        f'\n    <script src="../assets/question-filter.js?v=2026121311" defer></script>'
     )
     data_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
     data_bytes = data_json.encode("utf-8")
@@ -658,11 +658,24 @@ def main() -> int:
 
     if QUESTIONS_DIR.resolve().parent != ROOT.resolve():
         raise RuntimeError("Refusing to regenerate questions outside the repository root")
+    # Rebuilding just the page on another day must not invalidate a 3 MB index.
+    filter_payload = build_filter_payload(questions, public_tags)
+    previous = QUESTIONS_DIR / "filter-data.json"
+    if previous.is_file():
+        try:
+            old = json.loads(previous.read_text(encoding="utf-8"))
+            if isinstance(old, dict) and {**old, "generated_on": filter_payload["generated_on"]} == filter_payload:
+                filter_payload["generated_on"] = date.fromisoformat(old["generated_on"]).isoformat()
+        except (KeyError, TypeError, ValueError):
+            pass  # Rebuild a malformed index from the canonical questions.
     if QUESTIONS_DIR.exists():
         shutil.rmtree(QUESTIONS_DIR)
     QUESTIONS_DIR.mkdir(parents=True)
 
-    filter_payload = build_filter_payload(questions, public_tags)
+    record_index = {field: [q["id"] for q in items] for field, items in grouped.items()}
+    (QUESTIONS_DIR / "record-index.json").write_text(
+        json.dumps(record_index, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8"
+    )
     render_tag_filter_page(filter_payload)
     render_legacy_tag_redirect()
     generated_paths: list[str] = []

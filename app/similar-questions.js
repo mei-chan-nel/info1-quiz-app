@@ -24,7 +24,8 @@ const VALID_SOURCE_TYPES = new Set(Object.values(SIMILAR_SOURCE_TYPES));
 export function createSimilarQuestionsLoader({
   url,
   fetchImpl,
-  cache = "no-store",
+  cache = "default",
+  withCache = (_, read) => read(cache),
 }) {
   if (!url || typeof fetchImpl !== "function") {
     throw new TypeError("類題データのURLとfetch関数が必要です。");
@@ -41,7 +42,7 @@ export function createSimilarQuestionsLoader({
       return pendingRequest;
     }
 
-    pendingRequest = fetchImpl(url, { cache })
+    pendingRequest = withCache(url, mode => fetchImpl(url, { cache: mode })
       .then((response) => {
         if (!response?.ok) {
           throw new Error(`HTTP ${response?.status ?? "unknown"}`);
@@ -52,6 +53,9 @@ export function createSimilarQuestionsLoader({
         if (!data || typeof data !== "object" || Array.isArray(data)) {
           throw new TypeError("類題データの形式が正しくありません。");
         }
+        return data;
+      }))
+      .then((data) => {
         cachedData = data;
         pendingRequest = null;
         return cachedData;
