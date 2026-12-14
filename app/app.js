@@ -601,6 +601,10 @@ function loadQuestionAttemptCounts() {
       state.questionAttemptStatsStatus = "success";
       return attemptCounts;
     } catch (error) {
+      if (state.questionAttemptStatsStatus === "success") {
+        state.questionAttemptStatsExpiresAt = Date.now() + 60000;
+        return state.questionAttemptCounts;
+      }
       state.questionAttemptCounts = new Map();
       state.questionAttemptStatsStatus = "unavailable";
       console.error("問題ごとの全体回答回数を取得できませんでした。回答回数補正を使わずに出題します。", error);
@@ -612,7 +616,15 @@ function loadQuestionAttemptCounts() {
 }
 
 async function requestAllQuestionAttemptCounts(questionIds) {
-  const stats = await requestQuestionStats(questionIds, { detail: false });
+  const stats = await requestQuestionStats(questionIds, {
+    detail: false,
+    onCached(records) {
+      if (records.size !== questionIds.length) return;
+      state.questionAttemptCounts = new Map([...records].map(([id, row]) => [id, row.attempts]));
+      state.questionAttemptStatsStatus = "success";
+      state.questionAttemptStatsExpiresAt = Infinity; // One refresh is already in flight.
+    },
+  });
   return new Map(questionIds.map(id => [id, stats[id]?.attempts ?? 0]));
 }
 
@@ -1743,6 +1755,9 @@ function updateSummaryActionVisibility() {
 }
 
 function bindQuestionDataLifecycle() {
+  window.addEventListener("atlas:catalog-updated", event => {
+    if (state.questionDataStatus === "ready") void refreshQuestionData(event.detail);
+  });
   window.addEventListener("pageshow", (event) => {
     const isRestoredPage = event.persisted || hasSeenPageShow;
     hasSeenPageShow = true;
@@ -1764,9 +1779,9 @@ function isQuestionDataRefreshSafe() {
     && !state.recordReviewMode;
 }
 
-function refreshQuestionData() {
+function refreshQuestionData(updated) {
   const age = Date.now() - lastQuestionDataRefreshAt;
-  if (age >= 0 && age < QUESTION_DATA_REFRESH_INTERVAL_MS) {
+  if (!updated && age >= 0 && age < QUESTION_DATA_REFRESH_INTERVAL_MS) {
     if (!startView.hidden && isQuestionDataRefreshSafe() && state.questionAttemptStatsStatus === "success") {
       void loadQuestionAttemptCounts();
     }
@@ -1781,7 +1796,9 @@ function refreshQuestionData() {
   }
 
   questionDataRefreshPending = false;
-  questionDataRefreshPromise = window.StudyAtlasQuestionData.refresh()
+  const loader = window.StudyAtlasQuestionData;
+  const fresh = updated || (loader.checkedAt > lastQuestionDataRefreshAt && loader.load());
+  questionDataRefreshPromise = Promise.resolve(fresh || loader.refresh())
     .then((questions) => {
       state.allQuestions = questions;
       lastQuestionDataRefreshAt = window.StudyAtlasQuestionData.checkedAt || Date.now();
@@ -2551,7 +2568,7 @@ async function loadRecordIndex() {
     const url = "../questions/record-index.json";
     const index = await window.StudyAtlasQuestionData.withCache(url, async cache => {
       const response = await fetch(url, {
-        cache,
+        cache, mode: "same-origin",
         signal: globalThis.AbortSignal?.timeout?.(5000),
       });
       if (!response.ok) throw Error("Record index unavailable");
@@ -3208,7 +3225,15 @@ function loadPastChoiceStats(sessionId, questionIds) {
   state.pastStatsLoading = true;
   const request = (async () => {
     try {
-      const stats = await requestQuestionStats(questionIds);
+      const stats = await requestQuestionStats(questionIds, {
+        onCached(records) {
+          if (state.sessionId !== sessionId || records.size !== questionIds.length) return;
+          state.apiAvailable = true;
+          state.pastChoiceStats = Object.fromEntries(records);
+          state.pastStatsLoaded = true;
+          if (!summaryView.hidden) renderSummary();
+        },
+      });
       if (state.sessionId !== sessionId) {
         return;
       }
@@ -3335,13 +3360,13 @@ async function postResults(payload) {
   });
 }
 
-async function requestQuestionStats(ids, { detail = true } = {}) {
+async function requestQuestionStats(ids, { detail = true, onCached } = {}) {
   if (!ids.length) return {};
   // Keep standalone previews and staggered deployments usable without the portal.
   statsModule ??= import("../../assets/question-stats.mjs").catch(() => null);
   const shared = await statsModule;
   if (shared) {
-    const { records, expiresAt } = await shared.readQuestionStats(ids, { detail });
+    const { records, expiresAt } = await shared.readQuestionStats(ids, { detail, onCached });
     if (!detail) state.questionAttemptStatsExpiresAt = expiresAt;
     return Object.fromEntries(records);
   }

@@ -183,8 +183,9 @@ test("catalog checks are seven days apart across page loads, with no sliding exp
   now++;
   const expired = open();
   await expired.load();
+  await new Promise(done => setImmediate(done));
   assert.equal(expired.checkedAt, now);
-  assert.deepEqual(modes, ["default", "force-cache", "no-cache"]);
+  assert.deepEqual(modes, ["default", "force-cache", "only-if-cached", "no-cache"]);
 });
 
 test("a challenge absent from the cached catalog triggers one immediate revalidation", async () => {
@@ -197,4 +198,26 @@ test("a challenge absent from the cached catalog triggers one immediate revalida
   assert.equal(one, two);
   assert.equal(one[0].id, "q-1");
   assert.deepEqual(modes, ["force-cache", "no-cache"]);
+});
+
+test("expired data is usable during a slow check and a missing cached body is downloaded once", async () => {
+  for (const hit of [true, false]) {
+    let resolve;
+    const network = new Promise(done => { resolve = done; });
+    const calls = [];
+    const loader = createContext(async (_, {cache, mode}) => {
+      calls.push(cache);
+      assert.equal(mode, "same-origin");
+      if (cache === "only-if-cached") return {ok: hit, json: async () => [{id: "q-1", old: true}]};
+      await network;
+      return {ok: true, json: async () => [{id: "q-1"}]};
+    }, null, {now: () => 8 * 86400000, storage: {getItem: () => "1000", setItem() {}}});
+    const initial = loader.load();
+    if (hit) assert.equal((await initial)[0].old, true);
+    resolve();
+    await initial;
+    if (hit) await new Promise(done => setImmediate(done));
+    assert.equal((await loader.load())[0].old, undefined);
+    assert.deepEqual(calls, ["only-if-cached", "no-cache"]);
+  }
 });

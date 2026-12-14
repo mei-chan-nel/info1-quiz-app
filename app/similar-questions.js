@@ -42,7 +42,7 @@ export function createSimilarQuestionsLoader({
       return pendingRequest;
     }
 
-    pendingRequest = withCache(url, mode => fetchImpl(url, { cache: mode })
+    pendingRequest = withCache(url, mode => fetchImpl(url, { cache: mode, mode: "same-origin" })
       .then((response) => {
         if (!response?.ok) {
           throw new Error(`HTTP ${response?.status ?? "unknown"}`);
