@@ -243,10 +243,13 @@ def header(prefix: str, current: str) -> str:
     nav_items = [
         ("home", portal_prefix, "トップページ"),
         ("app", f"{prefix}app/", "学習アプリ"),
+        ("mock", f"{portal_prefix}mock-exams/", "実戦演習"),
+        ("lab", f"{portal_prefix}lab/", "ラボ"),
         ("questions", "./", "問題を探す"),
+        ("terms", f"{portal_prefix}terms/", "用語一覧"),
+        ("trace", f"{portal_prefix}program-trace/", "プログラムトレース"),
         ("archive", f"{portal_prefix}archive/", "解説動画"),
         ("lecture", f"{portal_prefix}LectureNote/", "講義ノート"),
-        ("trace", f"{portal_prefix}program-trace/", "プログラムトレース"),
     ]
     links = []
     for key, href, label in nav_items:
@@ -274,13 +277,16 @@ def footer(prefix: str) -> str:
         <nav aria-label="フッターナビゲーション">
           <a href="{portal_prefix}">トップページ</a>
           <a href="{prefix}app/">学習アプリ</a>
+          <a href="{portal_prefix}mock-exams/">実戦演習</a>
+          <a href="{portal_prefix}lab/">ラボ</a>
           <a href="./">問題を探す</a>
+          <a href="{portal_prefix}terms/">用語一覧</a>
+          <a href="{portal_prefix}program-trace/">プログラムトレース</a>
           <a href="{portal_prefix}archive/">解説動画</a>
           <a href="{portal_prefix}LectureNote/">講義ノート</a>
-          <a href="{portal_prefix}program-trace/">プログラムトレース</a>
-          <a href="{portal_prefix}books/">書籍案内</a>
-          <a href="{portal_prefix}study-guide.html">使い方</a>
           <a href="{portal_prefix}about.html">このサイトについて</a>
+          <a href="{portal_prefix}study-guide.html">使い方</a>
+          <a href="{portal_prefix}books/">書籍案内</a>
           <a href="{portal_prefix}privacy.html">プライバシーポリシー</a>
           <a href="{portal_prefix}sitemap.html">サイトマップ</a>
         </nav>
@@ -490,7 +496,7 @@ def render_tag_filter_page(payload: dict) -> None:
     data_version = hashlib.sha256(data_bytes).hexdigest()[:16]
     (QUESTIONS_DIR / "filter-data.json").write_bytes(data_bytes)
     aliases_json = json.dumps(payload["tag_aliases"], ensure_ascii=False, separators=(",", ":"))
-    body = f"""{head(title, description, 'questions/index.html', '../', ads=True, extra_head=extra_head)}
+    body = f"""{head(title, description, 'questions/index.html', '../', ads=False, extra_head=extra_head)}
   <body>
     {header('../', 'questions')}
     <main id="main-content" class="subpage filter-page" data-question-filter data-filter-param="tag" data-filter-data="./filter-data.json?v={data_version}" data-tag-aliases="{esc(aliases_json)}">
@@ -515,7 +521,6 @@ def render_tag_filter_page(payload: dict) -> None:
           </div>
           <p data-filter-summary></p>
         </div>
-        <div class="manual-ad-slot manual-ad-slot--display" data-manual-ad="display" data-ad-placement="after-tag-challenge-controls" hidden></div>
         <p class="filter-message" data-filter-message hidden></p>
         <div class="filter-result-list" id="filter-result-list" data-filter-results></div>
         <div class="filter-load-more-controls" data-filter-controls hidden>
