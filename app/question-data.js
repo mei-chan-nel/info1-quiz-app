@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const questionUrl = new URL("../data/questions/completed_questions.json", globalThis.document?.currentScript?.src ||
+  const questionUrl = new URL("../data/questions/completed_questions.json?v=249a5ca49d", globalThis.document?.currentScript?.src ||
     (globalThis.document ? new URL("/info1-quiz-app/app/", window.location.href) : window.location.href)).href;
   const refreshInterval = 7 * 24 * 60 * 60 * 1000;
   const timestamps = new Map();
