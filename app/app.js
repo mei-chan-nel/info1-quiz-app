@@ -9,7 +9,7 @@ import {
   formatChoice,
   formatSourceNote,
   shouldShowChoiceReasonList,
-} from "./question-view.js?v=2026120901";
+} from "./question-view.js?v=2026122101";
 import {
   buildWeaknessWeights,
   isWeaknessUnlocked,
@@ -963,6 +963,24 @@ function bindStartControls() {
     pending?.trigger?.focus();
   });
 }
+
+// Duplicate of the next button placed between the source and the explanation,
+// so learners can move on without scrolling past the explanation.
+const earlyNextButton = document.createElement("button");
+earlyNextButton.type = "button";
+earlyNextButton.className = "quiz-next";
+earlyNextButton.id = "earlyNextButton";
+earlyNextButton.addEventListener("click", () => nextButton.click());
+questionContent.earlyActions.append(earlyNextButton);
+function syncEarlyNextButton() {
+  earlyNextButton.textContent = nextButton.textContent;
+  earlyNextButton.disabled = nextButton.disabled;
+  questionContent.earlyActions.hidden = nextButton.hidden || questionContent.resultPanel.hidden;
+}
+const earlyNextObserver = new MutationObserver(syncEarlyNextButton);
+earlyNextObserver.observe(nextButton, { attributes: true, childList: true, characterData: true, subtree: true });
+earlyNextObserver.observe(questionContent.resultPanel, { attributes: true, attributeFilter: ["hidden"] });
+syncEarlyNextButton();
 
 nextButton.addEventListener("click", async () => {
   if (state.recordReviewMode) {

@@ -44,7 +44,9 @@ export function createQuestionView(onSelect) {
   const answer = element("p", "", "resultText");
   const explanation = element("div", "explanation", "explanation");
   resultPanel.append(heading, answer, explanation);
-  content.append(stem, choices, source, resultPanel);
+  const earlyActions = element("div", "quiz-actions quiz-early-actions", "earlyActions");
+  earlyActions.hidden = true;
+  content.append(stem, choices, source, earlyActions, resultPanel);
 
   function renderQuestion(question, stemContent = [question?.stem ?? ""]) {
     resultPanel.hidden = true;
@@ -89,7 +91,7 @@ export function createQuestionView(onSelect) {
     resultPanel.hidden = false;
   }
 
-  return { content, stem, resultPanel, renderQuestion, showResult };
+  return { content, stem, resultPanel, earlyActions, renderQuestion, showResult };
 }
 
 export function formatSourceNote(question) {
