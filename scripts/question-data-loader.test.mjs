@@ -221,3 +221,39 @@ test("expired data is usable during a slow check and a missing cached body is do
     assert.deepEqual(calls, ["only-if-cached", "no-cache"]);
   }
 });
+
+test("preload skips fetching when navigator.connection.saveData is true", async () => {
+  let fetches = 0;
+  const loaderWithSaveData = (() => {
+    const window = { location: { href: "https://example.test/info1-quiz-app/app/" } };
+    const context = vm.createContext({
+      URL,
+      TypeError,
+      Date,
+      navigator: { connection: { saveData: true } },
+      fetch: async () => { fetches++; return { ok: true, json: async () => [{ id: "q-1" }] }; },
+      window,
+    });
+    vm.runInContext(source, context, { filename: "question-data.js" });
+    return context.window.StudyAtlasQuestionData;
+  })();
+  assert.equal(await loaderWithSaveData.preload(), null);
+  assert.equal(fetches, 0);
+
+  const loaderNormal = (() => {
+    const window = { location: { href: "https://example.test/info1-quiz-app/app/" } };
+    const context = vm.createContext({
+      URL,
+      TypeError,
+      Date,
+      navigator: { connection: { saveData: false } },
+      fetch: async () => { fetches++; return { ok: true, json: async () => [{ id: "q-1" }] }; },
+      window,
+    });
+    vm.runInContext(source, context, { filename: "question-data.js" });
+    return context.window.StudyAtlasQuestionData;
+  })();
+  assert.deepEqual(await loaderNormal.preload(), [{ id: "q-1" }]);
+  assert.equal(fetches, 1);
+});
+

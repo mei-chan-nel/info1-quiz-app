@@ -150,6 +150,7 @@
     get checkedAt() { return timestamps.get(catalogKey) || 0; },
     // Used only from the portal's idle warm-up, never for a reader pool.
     async preload() {
+      if (globalThis.navigator?.connection?.saveData) return null;
       return withCache(questionUrl, cache => download(cache, "low"));
     },
     isPartial: () => partial,

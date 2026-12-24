@@ -56,7 +56,7 @@ http://127.0.0.1:8765/questions/
 http://127.0.0.1:8765/app/
 ```
 
-学習記録は利用者のブラウザ内に保存します。選択肢集計と範囲外報告は、公開用のSupabaseキーからRPCを呼び出します。secret keyやデータベースパスワードは含めません。
+学習記録は利用者のブラウザ内に保存します。問題・選択肢の全体集計はポータル側で定期生成する静的JSON（`/data/question-stats.json`）から読み込み、回答結果と範囲外報告は公開用のSupabaseキーから `record_quiz_results` RPCへ送信します。secret keyやデータベースパスワードは含めません。
 
 ## 正規URL
 

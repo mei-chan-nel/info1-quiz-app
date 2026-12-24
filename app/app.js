@@ -3388,19 +3388,24 @@ async function requestQuestionStats(ids, { detail = true, onCached } = {}) {
     if (!detail) state.questionAttemptStatsExpiresAt = expiresAt;
     return Object.fromEntries(records);
   }
-  if (!detail) state.questionAttemptStatsExpiresAt = Date.now() + 23 * 3600000;
+  if (!detail) state.questionAttemptStatsExpiresAt = Date.now() + 12 * 3600000;
+  const statsUrl = new URL("../../data/question-stats.json", window.location.href).href;
+  const response = await fetch(statsUrl, {
+    method: "GET",
+    mode: "same-origin",
+    signal: globalThis.AbortSignal?.timeout?.(8000),
+  });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  const payload = await response.json();
+  if (!payload?.questions || typeof payload.questions !== "object" || Array.isArray(payload.questions)) {
+    throw new Error("Invalid question stats response");
+  }
   const stats = Object.create(null);
-  const size = QUESTION_SELECTION_CONFIG.QUESTION_STATS_BATCH_SIZE;
-  for (let start = 0; start < ids.length; start += size) {
-    const batch = ids.slice(start, start + size);
-    const payload = await callSupabaseRpc("get_question_stats", { p_ids: batch });
-    if (!payload?.questions || typeof payload.questions !== "object" || Array.isArray(payload.questions)) {
-      throw new Error("Invalid question stats response");
-    }
-    for (const id of batch) {
-      const record = payload.questions[id];
-      if (record && Number.isSafeInteger(record.attempts) && record.attempts >= 0) stats[id] = record;
-    }
+  for (const id of ids) {
+    const record = Object.hasOwn(payload.questions, id) ? payload.questions[id] : { attempts: 0, correct: 0 };
+    if (record && Number.isSafeInteger(record.attempts) && record.attempts >= 0) stats[id] = record;
   }
   return stats;
 }
@@ -3421,7 +3426,11 @@ async function callSupabaseRpc(functionName, body) {
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
   }
-  return response.json();
+  if (response.status === 204) {
+    return null;
+  }
+  const text = await response.text();
+  return text ? JSON.parse(text) : null;
 }
 
 function updateProgressView() {
