@@ -5,6 +5,7 @@ import {
   ACCURACY_MIN,
   LOW_ATTEMPT_FALLBACK_RATE,
   LOW_ATTEMPT_THRESHOLD,
+  buildAccuracyHistogramPaths,
   computeAccuracyBubblePositions,
   formatAccuracyRangeSummary,
   getEffectiveQuestionAccuracy,
@@ -127,4 +128,63 @@ test("computeAccuracyBubblePositions prevents overlap and stays within track bou
     minLeft: 0,
     maxLeft: 0,
   });
+});
+
+function parsePoints(linePath) {
+  return linePath
+    .trim()
+    .split(/\s+/)
+    .map((cmd) => cmd.replace(/^[ML]/, ""))
+    .reduce((acc, token, idx, arr) => {
+      if (idx % 2 === 0) acc.push([Number(token), Number(arr[idx + 1])]);
+      return acc;
+    }, []);
+}
+
+test("buildAccuracyHistogramPaths returns empty paths when no valid rates exist", () => {
+  assert.deepEqual(buildAccuracyHistogramPaths([]), {
+    hasData: false,
+    total: 0,
+    linePath: "",
+    areaPath: "",
+  });
+  assert.deepEqual(buildAccuracyHistogramPaths([Number.NaN, Infinity, -Infinity]), {
+    hasData: false,
+    total: 0,
+    linePath: "",
+    areaPath: "",
+  });
+});
+
+test("buildAccuracyHistogramPaths creates a smooth peak at the target rate and tapers to baseline", () => {
+  const result = buildAccuracyHistogramPaths([75], { width: 100, height: 32, topPadding: 3, sigma: 3.5 });
+  assert.equal(result.hasData, true);
+  assert.equal(result.total, 1);
+  assert.ok(result.areaPath.endsWith("L100 32 L0 32 Z"));
+
+  const points = parsePoints(result.linePath);
+  assert.equal(points.length, 101);
+  assert.equal(points[75][0], 75);
+  assert.equal(points[75][1], 3);
+  assert.equal(points[0][1], 32);
+  assert.ok(points[65][1] > points[75][1] && points[65][1] < 32);
+  assert.ok(points[85][1] > points[75][1] && points[85][1] < 32);
+});
+
+test("buildAccuracyHistogramPaths normalizes multi-peak distributions and responds to subset changes", () => {
+  const full = buildAccuracyHistogramPaths([30, 30, 75, 75, 75, 75], { width: 100, height: 32, topPadding: 3 });
+  const fullPoints = parsePoints(full.linePath);
+  assert.equal(fullPoints[75][1], 3);
+  assert.ok(fullPoints[30][1] > fullPoints[75][1] && fullPoints[30][1] < 32);
+  for (const [x, y] of fullPoints) {
+    assert.ok(x >= 0 && x <= 100);
+    assert.ok(y >= 3 && y <= 32);
+  }
+
+  const subset = buildAccuracyHistogramPaths([30, 30], { width: 100, height: 32, topPadding: 3 });
+  const subsetPoints = parsePoints(subset.linePath);
+  assert.notEqual(full.linePath, subset.linePath);
+  assert.notEqual(full.areaPath, subset.areaPath);
+  assert.equal(subsetPoints[30][1], 3);
+  assert.equal(subsetPoints[75][1], 32);
 });

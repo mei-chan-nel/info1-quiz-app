@@ -18,12 +18,14 @@ import {
 import {
   ACCURACY_MAX,
   ACCURACY_MIN,
+  buildAccuracyHistogramPaths,
   computeAccuracyBubblePositions,
   formatAccuracyRangeSummary,
+  getEffectiveQuestionAccuracy,
   isAccuracyFilterActive,
   matchesAccuracyStats,
   normalizeAccuracyRange,
-} from "./accuracy-filter.js?v=2026122401";
+} from "./accuracy-filter.js?v=2026122402";
 import {
   SIMILAR_QUESTION_COUNT,
   SIMILAR_RETURN_MAX_AGE_MS,
@@ -68,6 +70,12 @@ const answerMode = document.querySelector("#answerMode");
 const calcMode = document.querySelector("#calcMode");
 const accuracyRangeControl = document.querySelector("#accuracyRangeControl");
 const accuracyRangeTrackWrap = document.querySelector("#accuracyRangeTrackWrap");
+const accuracyHistogram = document.querySelector("#accuracyHistogram");
+const accuracyHistogramClipRect = document.querySelector("#accuracyHistogramClipRect");
+const accuracyHistogramAreaMuted = document.querySelector("#accuracyHistogramAreaMuted");
+const accuracyHistogramLineMuted = document.querySelector("#accuracyHistogramLineMuted");
+const accuracyHistogramAreaActive = document.querySelector("#accuracyHistogramAreaActive");
+const accuracyHistogramLineActive = document.querySelector("#accuracyHistogramLineActive");
 const accuracyMinInput = document.querySelector("#accuracyMinInput");
 const accuracyMaxInput = document.querySelector("#accuracyMaxInput");
 const accuracyMinLabel = document.querySelector("#accuracyMinLabel");
@@ -877,13 +885,13 @@ function bindStartControls() {
       const nextMin = Math.min(Number(accuracyMinInput.value), state.accuracyMax);
       state.accuracyMin = Math.max(ACCURACY_MIN, nextMin);
       syncAccuracyRangeUI();
-      updateStartControls();
+      updateStartControls({ skipHistogram: true });
     });
     accuracyMaxInput.addEventListener("input", () => {
       const nextMax = Math.max(Number(accuracyMaxInput.value), state.accuracyMin);
       state.accuracyMax = Math.min(ACCURACY_MAX, nextMax);
       syncAccuracyRangeUI();
-      updateStartControls();
+      updateStartControls({ skipHistogram: true });
     });
     for (const input of [accuracyMinInput, accuracyMaxInput]) {
       input.addEventListener("change", () => {
@@ -930,7 +938,7 @@ function bindStartControls() {
       }
       syncAccuracyRangeUI();
       targetInput.focus({ preventScroll: true });
-      updateStartControls();
+      updateStartControls({ skipHistogram: true });
       saveQuizPreferences();
       if (isAccuracyFilterActive(getAccuracyRange()) && state.questionAttemptStatsStatus === "unavailable") {
         state.questionAttemptStatsStatus = "not_started";
@@ -1466,7 +1474,7 @@ function saveQuizPreferences() {
   });
 }
 
-function updateStartControls() {
+function updateStartControls({ skipHistogram = false } = {}) {
   updateQuestionModeAvailability();
   updateAdvancedSettingsSummary();
   updateFieldSelectionButton();
@@ -1476,6 +1484,7 @@ function updateStartControls() {
     questionCount.textContent = "";
     questionCount.classList.add("metric-loading");
     updateSetSizeControls(null);
+    if (accuracyHistogram) accuracyHistogram.hidden = true;
     startButton.disabled = true;
     startButton.textContent = "―読込中―";
     return;
@@ -1485,6 +1494,7 @@ function updateStartControls() {
   if (state.questionDataStatus === "error" || !state.allQuestions.length) {
     questionCount.textContent = "-";
     updateSetSizeControls(null);
+    if (accuracyHistogram) accuracyHistogram.hidden = true;
     startButton.disabled = false;
     startButton.textContent = TEXT.loadError;
     return;
@@ -1492,6 +1502,9 @@ function updateStartControls() {
 
   const pool = getQuestionPool();
   const count = updateQuestionPoolCount(pool);
+  if (!skipHistogram || accuracyHistogram?.hidden) {
+    updateAccuracyHistogram();
+  }
   updateSetSizeControls(count);
   const accuracyStatsError = isAccuracyFilterActive(getAccuracyRange())
     && state.questionAttemptStatsStatus === "unavailable";
@@ -1697,6 +1710,10 @@ function syncAccuracyRangeUI() {
     accuracyRangeControl.style.setProperty("--min-ratio", String(min / ACCURACY_MAX));
     accuracyRangeControl.style.setProperty("--max-ratio", String(max / ACCURACY_MAX));
   }
+  if (accuracyHistogramClipRect) {
+    accuracyHistogramClipRect.setAttribute("x", String(min));
+    accuracyHistogramClipRect.setAttribute("width", String(Math.max(0, max - min)));
+  }
   if (accuracyMinLabel) {
     accuracyMinLabel.textContent = `${min}%`;
   }
@@ -1726,6 +1743,52 @@ function updateAccuracyBubblePositions() {
   });
   accuracyMinLabel.style.left = `${minLeft}px`;
   accuracyMaxLabel.style.left = `${maxLeft}px`;
+}
+
+function getAccuracyHistogramPool() {
+  if (state.questionDataStatus !== "ready" || state.questionAttemptStatsStatus !== "success") {
+    return null;
+  }
+  const selectedFields = getSelectedFields();
+  const basePool = selectedFields.length
+    ? state.allQuestions.filter((question) => {
+      if (!matchesCalcMode(question)) {
+        return false;
+      }
+      if (!matchesAnswerMode(question)) {
+        return false;
+      }
+      if (selectedFields.length === FIELD_DEFINITIONS.length) {
+        return true;
+      }
+      return selectedFields.some((definition) => questionMatchesField(question, definition));
+    })
+    : [];
+  if (getQuestionModeValue() !== "weakness") {
+    return basePool;
+  }
+  const similarData = similarQuestionsLoader.getCachedData();
+  return similarData ? getWeaknessQuestionPool(basePool, similarData) : null;
+}
+
+function updateAccuracyHistogram() {
+  if (!accuracyHistogram) {
+    return;
+  }
+  const pool = getAccuracyHistogramPool();
+  if (pool === null) {
+    accuracyHistogram.hidden = true;
+    return;
+  }
+  const rates = pool.map((question) => getEffectiveQuestionAccuracy(state.questionStats.get(String(question.id))));
+  const { hasData, linePath, areaPath } = buildAccuracyHistogramPaths(rates);
+  const nextLine = hasData ? linePath : "";
+  const nextArea = hasData ? areaPath : "";
+  accuracyHistogramAreaMuted?.setAttribute("d", nextArea);
+  accuracyHistogramLineMuted?.setAttribute("d", nextLine);
+  accuracyHistogramAreaActive?.setAttribute("d", nextArea);
+  accuracyHistogramLineActive?.setAttribute("d", nextLine);
+  accuracyHistogram.hidden = false;
 }
 
 function questionMatchesField(question, definition) {

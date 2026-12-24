@@ -25,14 +25,14 @@
     <meta name="twitter:image:alt" content="情報Ⅰ Study Atlasの知識問題学習アプリ" />
     <link rel="canonical" href="https://mei-chan-nel.com/info1-quiz-app/app/" />
     <link rel="stylesheet" href="../../assets/site.css?v=2026121103" />
-    <link rel="stylesheet" href="./styles.css?v=2026122401" />
+    <link rel="stylesheet" href="./styles.css?v=2026122402" />
     <link rel="stylesheet" href="./question-view.css?v=2026113002" />
     <link rel="stylesheet" href="./issue-report.css" />
     <link rel="modulepreload" href="./question-view.js?v=2026122101" />
     <link rel="modulepreload" href="./question-selection.js" />
     <link rel="modulepreload" href="./weakness-selection.js?v=2026110307" />
     <link rel="modulepreload" href="./similar-questions.js?v=2026121310" />
-    <link rel="modulepreload" href="./accuracy-filter.js?v=2026122401" />
+    <link rel="modulepreload" href="./accuracy-filter.js?v=2026122402" />
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6257644709224446" crossorigin="anonymous"></script>
     <script src="../../assets/manual-ads.js?v=2026121701" defer></script>
@@ -176,6 +176,21 @@
                     <div class="accuracy-range-values" aria-hidden="true">
                       <output class="accuracy-range-bubble" id="accuracyMinLabel" for="accuracyMinInput">0%</output>
                       <output class="accuracy-range-bubble" id="accuracyMaxLabel" for="accuracyMaxInput">100%</output>
+                    </div>
+                    <div class="accuracy-range-histogram" id="accuracyHistogram" aria-hidden="true" hidden>
+                      <svg class="accuracy-range-histogram-svg" viewBox="0 0 100 32" preserveAspectRatio="none" focusable="false">
+                        <defs>
+                          <clipPath id="accuracyHistogramClip">
+                            <rect id="accuracyHistogramClipRect" x="0" y="0" width="100" height="32" />
+                          </clipPath>
+                        </defs>
+                        <path class="accuracy-histogram-area-muted" id="accuracyHistogramAreaMuted" d="" />
+                        <path class="accuracy-histogram-line-muted" id="accuracyHistogramLineMuted" d="" vector-effect="non-scaling-stroke" />
+                        <g clip-path="url(#accuracyHistogramClip)">
+                          <path class="accuracy-histogram-area-active" id="accuracyHistogramAreaActive" d="" />
+                          <path class="accuracy-histogram-line-active" id="accuracyHistogramLineActive" d="" vector-effect="non-scaling-stroke" />
+                        </g>
+                      </svg>
                     </div>
                     <div class="accuracy-range-track-wrap" id="accuracyRangeTrackWrap">
                       <div class="accuracy-range-track" aria-hidden="true">
@@ -386,7 +401,7 @@
     <script src="./startup.js?v=2026121310"></script>
     <script src="./learning-record.js?v=2026121202"></script>
     <script src="./quiz-preferences.js?v=2026122401"></script>
-    <script src="./app.js?v=2026122402" type="module"></script>
+    <script src="./app.js?v=2026122403" type="module"></script>
     <script src="./issue-report.js?v=2026121202" type="module"></script>
   </body>
 </html>

@@ -103,3 +103,69 @@ export function computeAccuracyBubblePositions({
 
   return { minLeft, maxLeft };
 }
+
+export function buildAccuracyHistogramPaths(
+  rates,
+  {
+    width = 100,
+    height = 32,
+    topPadding = 3,
+    sigma = 3.5,
+  } = {},
+) {
+  const counts = new Uint32Array(ACCURACY_MAX + 1);
+  let total = 0;
+  for (const raw of rates || []) {
+    const value = Number(raw);
+    if (!Number.isFinite(value)) {
+      continue;
+    }
+    const bucket = Math.min(ACCURACY_MAX, Math.max(ACCURACY_MIN, Math.round(value)));
+    counts[bucket] += 1;
+    total += 1;
+  }
+  if (total === 0) {
+    return { hasData: false, total: 0, linePath: "", areaPath: "" };
+  }
+
+  const safeSigma = Math.max(0.5, Number(sigma) || 3.5);
+  const radius = Math.ceil(safeSigma * 3);
+  const twoSigmaSq = 2 * safeSigma * safeSigma;
+  const densities = new Float64Array(ACCURACY_MAX + 1);
+  let maxDensity = 0;
+
+  for (let x = ACCURACY_MIN; x <= ACCURACY_MAX; x += 1) {
+    const start = Math.max(ACCURACY_MIN, x - radius);
+    const end = Math.min(ACCURACY_MAX, x + radius);
+    let sum = 0;
+    for (let k = start; k <= end; k += 1) {
+      const c = counts[k];
+      if (c === 0) {
+        continue;
+      }
+      const d = x - k;
+      sum += c * Math.exp(-(d * d) / twoSigmaSq);
+    }
+    densities[x] = sum;
+    if (sum > maxDensity) {
+      maxDensity = sum;
+    }
+  }
+
+  if (maxDensity <= 0) {
+    return { hasData: false, total: 0, linePath: "", areaPath: "" };
+  }
+
+  const usableHeight = Math.max(1, height - topPadding);
+  const tailCutoff = maxDensity * 0.005;
+  const commands = [];
+  for (let x = ACCURACY_MIN; x <= ACCURACY_MAX; x += 1) {
+    const px = Number(((x / ACCURACY_MAX) * width).toFixed(2));
+    const density = densities[x] < tailCutoff ? 0 : densities[x];
+    const py = Number((height - (density / maxDensity) * usableHeight).toFixed(2));
+    commands.push(`${x === ACCURACY_MIN ? "M" : "L"}${px} ${py}`);
+  }
+  const linePath = commands.join(" ");
+  const areaPath = `${linePath} L${width} ${height} L0 ${height} Z`;
+  return { hasData: true, total, linePath, areaPath };
+}
