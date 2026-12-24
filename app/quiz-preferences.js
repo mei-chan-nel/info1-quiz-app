@@ -20,6 +20,8 @@
     answerMode: "all",
     questionMode: "standard",
     calcMode: "all",
+    accuracyMin: 0,
+    accuracyMax: 100,
     setSize: 5,
   });
 
@@ -48,6 +50,8 @@
         answerMode: normalized.answerMode,
         questionMode: normalized.questionMode,
         calcMode: normalized.calcMode,
+        accuracyMin: normalized.accuracyMin,
+        accuracyMax: normalized.accuracyMax,
         setSize: normalized.setSize,
       }));
       return true;
@@ -70,12 +74,23 @@
       ? validFields
       : [...DEFAULTS.fields];
     const setSize = Number(value.setSize);
+    const hasValidAccuracyRange = (
+      typeof value.accuracyMin === "number"
+      && Number.isInteger(value.accuracyMin)
+      && typeof value.accuracyMax === "number"
+      && Number.isInteger(value.accuracyMax)
+      && value.accuracyMin >= DEFAULTS.accuracyMin
+      && value.accuracyMax <= DEFAULTS.accuracyMax
+      && value.accuracyMin <= value.accuracyMax
+    );
 
     return {
       fields,
       answerMode: ANSWER_MODES.has(value.answerMode) ? value.answerMode : DEFAULTS.answerMode,
       questionMode: QUESTION_MODES.has(value.questionMode) ? value.questionMode : DEFAULTS.questionMode,
       calcMode: CALC_MODES.has(value.calcMode) ? value.calcMode : DEFAULTS.calcMode,
+      accuracyMin: hasValidAccuracyRange ? value.accuracyMin : DEFAULTS.accuracyMin,
+      accuracyMax: hasValidAccuracyRange ? value.accuracyMax : DEFAULTS.accuracyMax,
       setSize: Number.isInteger(setSize) && setSize >= 1 && setSize <= 50
         ? setSize
         : DEFAULTS.setSize,
@@ -88,6 +103,8 @@
       answerMode: DEFAULTS.answerMode,
       questionMode: DEFAULTS.questionMode,
       calcMode: DEFAULTS.calcMode,
+      accuracyMin: DEFAULTS.accuracyMin,
+      accuracyMax: DEFAULTS.accuracyMax,
       setSize: DEFAULTS.setSize,
     };
   }

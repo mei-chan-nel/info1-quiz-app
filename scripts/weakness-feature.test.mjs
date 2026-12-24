@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { formatAccuracyRangeSummary, isAccuracyFilterActive, matchesAccuracyStats, normalizeAccuracyRange } from "../app/accuracy-filter.js";
 import { buildWeaknessWeights, isWeaknessUnlocked, selectWeaknessQuestionSet } from "../app/weakness-selection.js";
 
 const appSource = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
@@ -25,14 +26,17 @@ test("availability resets only the question mode, while summary values follow ev
   const questionSummary = {};
   const answerSummary = {};
   const calcSummary = {};
+  const accuracySummary = {};
   let answer = "unanswered";
   let calc = "without";
+  let accuracyRange = { min: 25, max: 80 };
   const api = new Function("document", "questionMode", "weaknessModeLabel", "questionModeSummary", "answerModeSummary",
-    "calcModeSummary", "learningRecord", "isWeaknessUnlocked", "saveQuizPreferences", "getAnswerModeValue", "getCalcModeValue",
+    "calcModeSummary", "accuracyRangeSummary", "learningRecord", "isWeaknessUnlocked", "saveQuizPreferences",
+    "getAnswerModeValue", "getCalcModeValue", "getAccuracyRange", "formatAccuracyRangeSummary",
     `${extract("getQuestionModeValue")}\n${extract("setCheckedRadioValue")}\n${extract("updateQuestionModeAvailability")}\n${extract("updateAdvancedSettingsSummary")}\nreturn {updateQuestionModeAvailability, updateAdvancedSettingsSummary};`)(
     { querySelector: () => ({ hidden: false }) }, questionMode, label, questionSummary, answerSummary, calcSummary,
-    { getEverWrongQuestionIds: () => wrongIds }, isWeaknessUnlocked,
-    () => { saved += 1; }, () => answer, () => calc,
+    accuracySummary, { getEverWrongQuestionIds: () => wrongIds }, isWeaknessUnlocked,
+    () => { saved += 1; }, () => answer, () => calc, () => accuracyRange, formatAccuracyRangeSummary,
   );
   api.updateQuestionModeAvailability();
   assert.equal(weaknessInput.disabled, true);
@@ -48,11 +52,14 @@ test("availability resets only the question mode, while summary values follow ev
   assert.equal(questionSummary.textContent, "出題：苦手重点");
   assert.equal(answerSummary.textContent, "回答：未回答");
   assert.equal(calcSummary.textContent, "計算：除く");
+  assert.equal(accuracySummary.textContent, "正答率：25 - 80%");
   answer = "exclude_mastered";
   calc = "only";
+  accuracyRange = { min: 0, max: 100 };
   api.updateAdvancedSettingsSummary();
   assert.equal(answerSummary.textContent, "回答：3回正答除く");
   assert.equal(calcSummary.textContent, "計算：計算だけ");
+  assert.equal(accuracySummary.textContent, "正答率：0 - 100%");
   wrongIds = [];
   api.updateQuestionModeAvailability();
   api.updateAdvancedSettingsSummary();
@@ -61,14 +68,17 @@ test("availability resets only the question mode, while summary values follow ev
   assert.equal(calc, "only");
 });
 
-test("question methods live first inside details and all three summary lines hide when open", () => {
+test("question methods live first inside details, accuracy below calculation, and all four summary lines hide when open", () => {
   const html = readFileSync(new URL("../app/index.html", import.meta.url), "utf8");
   const css = readFileSync(new URL("../app/styles.css", import.meta.url), "utf8");
   const details = html.match(/<details class="advanced-settings"[\s\S]*?<\/details>/)[0];
   assert.ok(details.indexOf('id="questionModeHeading"') < details.indexOf('id="answerModeHeading"'));
   assert.ok(details.indexOf('id="answerModeHeading"') < details.indexOf('id="calcHeading"'));
-  assert.ok(details.indexOf('id="calcHeading"') < details.indexOf('id="startRecordButton"'));
-  for (const id of ["questionModeSummary", "answerModeSummary", "calcModeSummary"]) assert.ok(details.includes(`id="${id}"`));
+  assert.ok(details.indexOf('id="calcHeading"') < details.indexOf('id="accuracyHeading"'));
+  assert.ok(details.indexOf('id="accuracyHeading"') < details.indexOf('id="startRecordButton"'));
+  for (const id of ["questionModeSummary", "answerModeSummary", "calcModeSummary", "accuracyRangeSummary"]) {
+    assert.ok(details.includes(`id="${id}"`));
+  }
   assert.match(css, /\.advanced-settings\[open\] \.advanced-settings-summary\s*\{\s*display: none;/);
 });
 
@@ -91,9 +101,12 @@ test("all six fields, four answer filters and three calculation filters restrict
       for (const calc of ["all", "without", "only"]) {
         const getPool = new Function("state", "getSelectedFields", "FIELD_DEFINITIONS",
           "questionMatchesField", "getAnswerModeValue", "getCalcModeValue", "learningRecord",
-          `${extract("matchesAnswerMode")}\n${extract("matchesCalcMode")}\n${extract("getQuestionPool")}\nreturn getQuestionPool;`)(
-          { allQuestions: questions }, () => [{ id: fieldId }], fieldIds,
+          "normalizeAccuracyRange", "isAccuracyFilterActive", "matchesAccuracyStats",
+          `${extract("matchesAnswerMode")}\n${extract("matchesCalcMode")}\n${extract("getAccuracyRange")}\n${extract("matchesAccuracyRange")}\n${extract("getQuestionPool")}\nreturn getQuestionPool;`)(
+          { allQuestions: questions, accuracyMin: 0, accuracyMax: 100, questionAttemptStatsStatus: "not_started", questionStats: new Map() },
+          () => [{ id: fieldId }], fieldIds,
           (q, field) => q.field_ids.includes(field.id), () => answer, () => calc, learningRecord,
+          normalizeAccuracyRange, isAccuracyFilterActive, matchesAccuracyStats,
         );
         const pool = getPool();
         const preview = new Function("state", "learningRecord", "buildWeaknessWeights",
@@ -124,6 +137,46 @@ test("all six fields, four answer filters and three calculation filters restrict
   }
 });
 
+test("accuracy range excludes out-of-range questions in weakness mode as well", () => {
+  const sample = questions.slice(0, 4);
+  const questionStats = new Map([
+    [sample[0].id, { attempts: 20, correct: 4 }],  // 20%
+    [sample[1].id, { attempts: 20, correct: 12 }], // 60%
+    [sample[2].id, { attempts: 5, correct: 0 }],   // <20 attempts -> 75%
+    [sample[3].id, { attempts: 20, correct: 19 }], // 95%
+  ]);
+  const records = new Map(sample.map((q) => [q.id, { attempts: 1, correct: 0, lastCorrect: false, history: "0" }]));
+  const learningRecord = {
+    getQuestion: (id) => records.get(id) || { attempts: 0, correct: 0, lastCorrect: null, history: "" },
+    getEverWrongQuestionIds: () => sample.map((q) => q.id),
+    hasThreeCorrectInARow: () => false,
+  };
+  const getPool = new Function("state", "getSelectedFields", "FIELD_DEFINITIONS",
+    "questionMatchesField", "getAnswerModeValue", "getCalcModeValue", "learningRecord",
+    "normalizeAccuracyRange", "isAccuracyFilterActive", "matchesAccuracyStats",
+    `${extract("matchesAnswerMode")}\n${extract("matchesCalcMode")}\n${extract("getAccuracyRange")}\n${extract("matchesAccuracyRange")}\n${extract("getQuestionPool")}\nreturn getQuestionPool;`)(
+    { allQuestions: sample, accuracyMin: 50, accuracyMax: 80, questionAttemptStatsStatus: "success", questionStats },
+    () => fieldIds.map((id) => ({ id })), fieldIds,
+    () => true, () => "all", () => "all", learningRecord,
+    normalizeAccuracyRange, isAccuracyFilterActive, matchesAccuracyStats,
+  );
+  const pool = getPool();
+  assert.deepEqual(pool.map((q) => q.id), [sample[1].id, sample[2].id]);
+  const preview = new Function("state", "learningRecord", "buildWeaknessWeights",
+    `${extract("getWeaknessQuestionPool")}\nreturn getWeaknessQuestionPool;`)(
+    { allQuestions: sample }, learningRecord, buildWeaknessWeights,
+  )(pool, similarData);
+  assert.deepEqual(preview.map((q) => q.id), [sample[1].id, sample[2].id]);
+  const selected = selectWeaknessQuestionSet({
+    questions: pool,
+    count: 5,
+    weights: new Map(sample.map((q) => [q.id, 1])),
+    selectedFieldIds: fieldIds,
+    fieldOrder: fieldIds,
+  });
+  assert.deepEqual(new Set(selected.map((q) => q.id)), new Set([sample[1].id, sample[2].id]));
+});
+
 test("a wrong source outside the selected field can propagate to a filtered candidate", () => {
   const source = questions.find((q) => similarData[q.id].top5.some((id) =>
     questions.find((target) => target.id === id)?.field_ids[0] !== q.field_ids[0]));
@@ -142,17 +195,19 @@ test("pending weakness preparation is guarded, retryable on failure and cannot s
   let loadCount = 0;
   let starts = 0;
   let messages = 0;
-  const state = { sessionStarting: false, sessionId: 1, allQuestions: [] };
+  const state = { sessionStarting: false, sessionId: 1, allQuestions: [], questionAttemptStatsStatus: "not_started" };
   const startView = { hidden: false };
   const summaryView = { hidden: true };
   const start = new Function("state", "startView", "summaryView", "updateQuestionModeAvailability",
     "getQuestionModeValue", "updateStartControls", "loadSimilarQuestions",
     "buildWeaknessWeights", "learningRecord", "startSelectedSession", "showSimilarMessage", "console",
+    "isAccuracyFilterActive", "getAccuracyRange", "loadQuestionAttemptCounts",
     `${extract("startSession")}\nreturn startSession;`)(state, startView, summaryView,
     () => {}, () => "weakness", () => {},
     () => { loadCount += 1; return new Promise((resolve, reject) => { resolveLoad = { resolve, reject }; }); },
     () => ({ weights: new Map() }), { getEverWrongQuestionIds: () => [] },
-    () => { starts += 1; return true; }, () => { messages += 1; }, { error() {} });
+    () => { starts += 1; return true; }, () => { messages += 1; }, { error() {} },
+    isAccuracyFilterActive, () => ({ min: 0, max: 100 }), () => Promise.resolve(null));
   const first = start();
   assert.equal(await start(), false);
   assert.equal(loadCount, 1);

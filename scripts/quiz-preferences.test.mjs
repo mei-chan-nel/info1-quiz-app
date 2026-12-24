@@ -42,6 +42,8 @@ test("missing preferences use the existing UI defaults", () => {
     answerMode: "all",
     questionMode: "standard",
     calcMode: "all",
+    accuracyMin: 0,
+    accuracyMax: 100,
     setSize: 5,
   });
 });
@@ -53,6 +55,8 @@ test("valid preferences including all-fields-cleared survive a reload", () => {
     answerMode: "unanswered",
     questionMode: "standard",
     calcMode: "without",
+    accuracyMin: 20,
+    accuracyMax: 85,
     setSize: 17,
   }), true);
 
@@ -62,6 +66,8 @@ test("valid preferences including all-fields-cleared survive a reload", () => {
     answerMode: "unanswered",
     questionMode: "standard",
     calcMode: "without",
+    accuracyMin: 20,
+    accuracyMax: 85,
     setSize: 17,
   });
 });
@@ -73,12 +79,14 @@ test("every supported answer and calculation mode round-trips", () => {
   for (const answerMode of answerModes) {
     for (const calcMode of calcModes) {
       const { api } = createPreferences();
-      api.save({ fields: ["algorithm"], answerMode, calcMode, setSize: 23 });
+      api.save({ fields: ["algorithm"], answerMode, calcMode, accuracyMin: 75, accuracyMax: 75, setSize: 23 });
       assert.deepEqual(plain(api.load()), {
         fields: ["algorithm"],
         answerMode,
         questionMode: "standard",
         calcMode,
+        accuracyMin: 75,
+        accuracyMax: 75,
         setSize: 23,
       });
     }
@@ -92,6 +100,8 @@ test("corrupt and unsupported values fall back safely", () => {
     answerMode: "all",
     questionMode: "standard",
     calcMode: "all",
+    accuracyMin: 0,
+    accuracyMax: 100,
     setSize: 5,
   });
 
@@ -102,6 +112,8 @@ test("corrupt and unsupported values fall back safely", () => {
       answerMode: "future-mode",
       questionMode: "standard",
       calcMode: "future-mode",
+      accuracyMin: 80,
+      accuracyMax: 20,
       setSize: 1000,
     }),
   }).api.load();
@@ -110,6 +122,8 @@ test("corrupt and unsupported values fall back safely", () => {
     answerMode: "all",
     questionMode: "standard",
     calcMode: "all",
+    accuracyMin: 0,
+    accuracyMax: 100,
     setSize: 5,
   });
 });
@@ -128,7 +142,7 @@ test("saving preferences never changes the learning-record key", () => {
   assert.ok(values.has(PREFERENCE_KEY));
 });
 
-test("question modes round-trip and old v1 settings default to standard", () => {
+test("question modes round-trip and old v1 settings default to standard and 0-100%", () => {
   for (const questionMode of ["standard", "weakness"]) {
     const { api, values } = createPreferences();
     api.save({ fields: ALL_FIELDS, questionMode, answerMode: "unanswered", calcMode: "without", setSize: 5 });
@@ -136,14 +150,37 @@ test("question modes round-trip and old v1 settings default to standard", () => 
     assert.equal(loaded.questionMode, questionMode);
     assert.equal(loaded.answerMode, "unanswered");
     assert.equal(loaded.calcMode, "without");
+    assert.equal(loaded.accuracyMin, 0);
+    assert.equal(loaded.accuracyMax, 100);
   }
   const old = createPreferences({ [PREFERENCE_KEY]: JSON.stringify({
     v: 1, fields: ["digital"], answerMode: "wrong", calcMode: "only", setSize: 9,
   }) }).api.load();
   assert.equal(old.questionMode, "standard");
   assert.equal(old.answerMode, "wrong");
+  assert.equal(old.accuracyMin, 0);
+  assert.equal(old.accuracyMax, 100);
   const unknown = createPreferences({ [PREFERENCE_KEY]: JSON.stringify({ v: 1, questionMode: "unknown" }) }).api.load();
   assert.equal(unknown.questionMode, "standard");
+  assert.equal(unknown.accuracyMin, 0);
+  assert.equal(unknown.accuracyMax, 100);
+});
+
+test("invalid accuracy bounds fall back to 0-100%", () => {
+  for (const [accuracyMin, accuracyMax] of [
+    [-1, 50],
+    [50, 101],
+    [70, 30],
+    [12.5, 80],
+    ["10", 90],
+    [10, null],
+  ]) {
+    const loaded = createPreferences({
+      [PREFERENCE_KEY]: JSON.stringify({ v: 1, accuracyMin, accuracyMax }),
+    }).api.load();
+    assert.equal(loaded.accuracyMin, 0);
+    assert.equal(loaded.accuracyMax, 100);
+  }
 });
 
 test("unavailable localStorage never throws on load or save", () => {
@@ -152,5 +189,7 @@ test("unavailable localStorage never throws on load or save", () => {
   } });
   vm.runInContext(source, context);
   assert.equal(context.window.Info1QuizPreferences.load().questionMode, "standard");
+  assert.equal(context.window.Info1QuizPreferences.load().accuracyMin, 0);
+  assert.equal(context.window.Info1QuizPreferences.load().accuracyMax, 100);
   assert.equal(context.window.Info1QuizPreferences.save({ questionMode: "weakness" }), false);
 });

@@ -25,13 +25,14 @@
     <meta name="twitter:image:alt" content="情報Ⅰ Study Atlasの知識問題学習アプリ" />
     <link rel="canonical" href="https://mei-chan-nel.com/info1-quiz-app/app/" />
     <link rel="stylesheet" href="../../assets/site.css?v=2026121103" />
-    <link rel="stylesheet" href="./styles.css?v=2026121202" />
+    <link rel="stylesheet" href="./styles.css?v=2026122401" />
     <link rel="stylesheet" href="./question-view.css?v=2026113002" />
     <link rel="stylesheet" href="./issue-report.css" />
     <link rel="modulepreload" href="./question-view.js?v=2026122101" />
     <link rel="modulepreload" href="./question-selection.js" />
     <link rel="modulepreload" href="./weakness-selection.js?v=2026110307" />
     <link rel="modulepreload" href="./similar-questions.js?v=2026121310" />
+    <link rel="modulepreload" href="./accuracy-filter.js?v=2026122401" />
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6257644709224446" crossorigin="anonymous"></script>
     <script src="../../assets/manual-ads.js?v=2026121701" defer></script>
@@ -129,6 +130,7 @@
                   <span id="questionModeSummary">出題方法：すべて</span>
                   <span id="answerModeSummary">回答状況：すべて</span>
                   <span id="calcModeSummary">計算問題：すべて</span>
+                  <span id="accuracyRangeSummary">正答率：0 - 100%</span>
                 </span>
               </summary>
               <div class="advanced-settings-body">
@@ -165,6 +167,23 @@
                       <input type="radio" name="calcMode" value="only" />
                       <span>&#35336;&#31639;&#12384;&#12369;</span>
                     </label>
+                  </div>
+                </section>
+
+                <section class="control-section" aria-labelledby="accuracyHeading">
+                  <h2 id="accuracyHeading">正答率</h2>
+                  <div class="accuracy-range-control" id="accuracyRangeControl">
+                    <div class="accuracy-range-values" aria-hidden="true">
+                      <output class="accuracy-range-bubble" id="accuracyMinLabel" for="accuracyMinInput">0%</output>
+                      <output class="accuracy-range-bubble" id="accuracyMaxLabel" for="accuracyMaxInput">100%</output>
+                    </div>
+                    <div class="accuracy-range-track-wrap" id="accuracyRangeTrackWrap">
+                      <div class="accuracy-range-track" aria-hidden="true">
+                        <div class="accuracy-range-fill" id="accuracyRangeFill"></div>
+                      </div>
+                      <input class="accuracy-range-input accuracy-range-input--min" id="accuracyMinInput" type="range" min="0" max="100" step="1" value="0" aria-label="正答率の下限（%）" />
+                      <input class="accuracy-range-input accuracy-range-input--max" id="accuracyMaxInput" type="range" min="0" max="100" step="1" value="100" aria-label="正答率の上限（%）" />
+                    </div>
                   </div>
                 </section>
                 <button class="secondary-button advanced-record-button" id="startRecordButton" type="button">学習記録を見る</button>
@@ -366,8 +385,8 @@
     <script src="./tag-challenge.js?v=2026121310"></script>
     <script src="./startup.js?v=2026121310"></script>
     <script src="./learning-record.js?v=2026121202"></script>
-    <script src="./quiz-preferences.js?v=2026110301"></script>
-    <script src="./app.js?v=2026122401" type="module"></script>
+    <script src="./quiz-preferences.js?v=2026122401"></script>
+    <script src="./app.js?v=2026122402" type="module"></script>
     <script src="./issue-report.js?v=2026121202" type="module"></script>
   </body>
 </html>

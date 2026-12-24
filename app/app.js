@@ -16,6 +16,15 @@ import {
   selectWeaknessQuestionSet,
 } from "./weakness-selection.js?v=2026110307";
 import {
+  ACCURACY_MAX,
+  ACCURACY_MIN,
+  computeAccuracyBubblePositions,
+  formatAccuracyRangeSummary,
+  isAccuracyFilterActive,
+  matchesAccuracyStats,
+  normalizeAccuracyRange,
+} from "./accuracy-filter.js?v=2026122401";
+import {
   SIMILAR_QUESTION_COUNT,
   SIMILAR_RETURN_MAX_AGE_MS,
   SIMILAR_SESSION_MODE,
@@ -54,8 +63,15 @@ const weaknessModeLabel = document.querySelector("#weaknessModeLabel");
 const questionModeSummary = document.querySelector("#questionModeSummary");
 const answerModeSummary = document.querySelector("#answerModeSummary");
 const calcModeSummary = document.querySelector("#calcModeSummary");
+const accuracyRangeSummary = document.querySelector("#accuracyRangeSummary");
 const answerMode = document.querySelector("#answerMode");
 const calcMode = document.querySelector("#calcMode");
+const accuracyRangeControl = document.querySelector("#accuracyRangeControl");
+const accuracyRangeTrackWrap = document.querySelector("#accuracyRangeTrackWrap");
+const accuracyMinInput = document.querySelector("#accuracyMinInput");
+const accuracyMaxInput = document.querySelector("#accuracyMaxInput");
+const accuracyMinLabel = document.querySelector("#accuracyMinLabel");
+const accuracyMaxLabel = document.querySelector("#accuracyMaxLabel");
 const questionContent = createQuestionView(selectChoice);
 document.querySelector("[data-quiz-question-content]").replaceWith(questionContent.content);
 const { resultPanel } = questionContent;
@@ -223,6 +239,9 @@ const state = {
   weaknessCountError: false,
   apiAvailable: false,
   questionAttemptCounts: new Map(),
+  questionStats: new Map(),
+  accuracyMin: ACCURACY_MIN,
+  accuracyMax: ACCURACY_MAX,
   questionAttemptStatsStatus: "not_started",
   questionAttemptStatsExpiresAt: 0,
   questionAttemptStatsPromise: Promise.resolve(null),
@@ -596,18 +615,23 @@ function loadQuestionAttemptCounts() {
   const questionIds = state.allQuestions.map((question) => String(question.id));
   const request = (async () => {
     try {
-      const attemptCounts = await requestAllQuestionAttemptCounts(questionIds);
+      const { attemptCounts, questionStats } = await requestAllQuestionAttemptCounts(questionIds);
       state.questionAttemptCounts = attemptCounts;
+      state.questionStats = questionStats;
       state.questionAttemptStatsStatus = "success";
+      if (!startView.hidden) updateStartControls();
       return attemptCounts;
     } catch (error) {
       if (state.questionAttemptStatsStatus === "success") {
         state.questionAttemptStatsExpiresAt = Date.now() + 60000;
+        if (!startView.hidden) updateStartControls();
         return state.questionAttemptCounts;
       }
       state.questionAttemptCounts = new Map();
+      state.questionStats = new Map();
       state.questionAttemptStatsStatus = "unavailable";
       console.error("問題ごとの全体回答回数を取得できませんでした。回答回数補正を使わずに出題します。", error);
+      if (!startView.hidden) updateStartControls();
       return null;
     }
   })();
@@ -621,11 +645,22 @@ async function requestAllQuestionAttemptCounts(questionIds) {
     onCached(records) {
       if (records.size !== questionIds.length) return;
       state.questionAttemptCounts = new Map([...records].map(([id, row]) => [id, row.attempts]));
+      state.questionStats = new Map([...records].map(([id, row]) => [id, {
+        attempts: row.attempts,
+        correct: row.correct ?? 0,
+      }]));
       state.questionAttemptStatsStatus = "success";
       state.questionAttemptStatsExpiresAt = Infinity; // One refresh is already in flight.
+      if (!startView.hidden) updateStartControls();
     },
   });
-  return new Map(questionIds.map(id => [id, stats[id]?.attempts ?? 0]));
+  return {
+    attemptCounts: new Map(questionIds.map((id) => [id, stats[id]?.attempts ?? 0])),
+    questionStats: new Map(questionIds.map((id) => [id, {
+      attempts: stats[id]?.attempts ?? 0,
+      correct: stats[id]?.correct ?? 0,
+    }])),
+  };
 }
 
 function isChallengeActive() {
@@ -837,6 +872,74 @@ function bindStartControls() {
     saveQuizPreferences();
   });
 
+  if (accuracyMinInput && accuracyMaxInput) {
+    accuracyMinInput.addEventListener("input", () => {
+      const nextMin = Math.min(Number(accuracyMinInput.value), state.accuracyMax);
+      state.accuracyMin = Math.max(ACCURACY_MIN, nextMin);
+      syncAccuracyRangeUI();
+      updateStartControls();
+    });
+    accuracyMaxInput.addEventListener("input", () => {
+      const nextMax = Math.max(Number(accuracyMaxInput.value), state.accuracyMin);
+      state.accuracyMax = Math.min(ACCURACY_MAX, nextMax);
+      syncAccuracyRangeUI();
+      updateStartControls();
+    });
+    for (const input of [accuracyMinInput, accuracyMaxInput]) {
+      input.addEventListener("change", () => {
+        saveQuizPreferences();
+        if (isAccuracyFilterActive(getAccuracyRange()) && state.questionAttemptStatsStatus === "unavailable") {
+          state.questionAttemptStatsStatus = "not_started";
+          void loadQuestionAttemptCounts();
+          updateStartControls();
+        }
+      });
+    }
+  }
+
+  if (accuracyRangeTrackWrap && accuracyMinInput && accuracyMaxInput) {
+    accuracyRangeTrackWrap.addEventListener("pointerdown", (event) => {
+      if (event.target === accuracyMinInput || event.target === accuracyMaxInput) {
+        return;
+      }
+      const rect = accuracyRangeTrackWrap.getBoundingClientRect();
+      if (!rect.width) return;
+      const thumbSize = 22;
+      const radius = thumbSize / 2;
+      const usable = Math.max(1, rect.width - thumbSize);
+      const rawRatio = (event.clientX - rect.left - radius) / usable;
+      const clickedValue = Math.round(Math.min(1, Math.max(0, rawRatio)) * ACCURACY_MAX);
+
+      let targetInput;
+      if (clickedValue < state.accuracyMin) {
+        state.accuracyMin = clickedValue;
+        targetInput = accuracyMinInput;
+      } else if (clickedValue > state.accuracyMax) {
+        state.accuracyMax = clickedValue;
+        targetInput = accuracyMaxInput;
+      } else {
+        const distMin = clickedValue - state.accuracyMin;
+        const distMax = state.accuracyMax - clickedValue;
+        if (distMin <= distMax) {
+          state.accuracyMin = clickedValue;
+          targetInput = accuracyMinInput;
+        } else {
+          state.accuracyMax = clickedValue;
+          targetInput = accuracyMaxInput;
+        }
+      }
+      syncAccuracyRangeUI();
+      targetInput.focus({ preventScroll: true });
+      updateStartControls();
+      saveQuizPreferences();
+      if (isAccuracyFilterActive(getAccuracyRange()) && state.questionAttemptStatsStatus === "unavailable") {
+        state.questionAttemptStatsStatus = "not_started";
+        void loadQuestionAttemptCounts();
+        updateStartControls();
+      }
+    });
+  }
+
   answerMode.addEventListener("change", () => {
     updateStartControls();
     saveQuizPreferences();
@@ -850,6 +953,15 @@ function bindStartControls() {
 
   advancedSettings.addEventListener("toggle", () => {
     advancedSettingsLabel.textContent = advancedSettings.open ? "− 詳細な設定" : "＋ 詳細な設定";
+    if (advancedSettings.open) {
+      window.requestAnimationFrame(updateAccuracyBubblePositions);
+    }
+  });
+
+  window.addEventListener("resize", () => {
+    if (advancedSettings.open && !startView.hidden) {
+      updateAccuracyBubblePositions();
+    }
   });
 
   fieldFilters.addEventListener("change", () => {
@@ -1086,7 +1198,12 @@ function showStart() {
   resetSessionState();
   startView.hidden = false;
   if (state.questionDataStatus === "index") void loadQuestionData();
-  if (!readerFrame && state.questionDataStatus === "ready") void loadQuestionAttemptCounts();
+  if (!readerFrame && state.questionDataStatus === "ready") {
+    if (state.questionAttemptStatsStatus === "unavailable") {
+      state.questionAttemptStatsStatus = "not_started";
+    }
+    void loadQuestionAttemptCounts();
+  }
   window.dispatchEvent(new Event("atlas:flush"));
   statusBar.hidden = true;
   questionView.hidden = true;
@@ -1144,13 +1261,32 @@ function resetSessionState() {
 async function startSession() {
   if (state.sessionStarting) return false;
   updateQuestionModeAvailability();
-  if (getQuestionModeValue() !== "weakness") return startSelectedSession();
+  const needsWeakness = getQuestionModeValue() === "weakness";
+  const needsAccuracyStats = isAccuracyFilterActive(getAccuracyRange())
+    && state.questionAttemptStatsStatus !== "success";
+  if (!needsWeakness && !needsAccuracyStats) return startSelectedSession();
 
   state.sessionStarting = true;
   const sessionId = state.sessionId;
   const startingFromSummary = !summaryView.hidden;
   updateStartControls();
   try {
+    if (needsAccuracyStats) {
+      if (state.questionAttemptStatsStatus === "unavailable") {
+        state.questionAttemptStatsStatus = "not_started";
+      }
+      await loadQuestionAttemptCounts();
+      if (sessionId !== state.sessionId
+        || (startingFromSummary ? summaryView.hidden : startView.hidden)) return false;
+      if (isAccuracyFilterActive(getAccuracyRange()) && state.questionAttemptStatsStatus !== "success") {
+        showSimilarMessage("全体の正答率データを取得できませんでした。\n通信状況を確認して、もう一度お試しください。");
+        return false;
+      }
+    }
+    updateQuestionModeAvailability();
+    if (getQuestionModeValue() !== "weakness") {
+      return startSelectedSession();
+    }
     const similarData = await loadSimilarQuestions();
     state.weaknessCountError = false;
     // A user may leave the start/summary screen while the shared loader is pending.
@@ -1303,6 +1439,10 @@ function applyQuizPreferences() {
   setCheckedRadioValue(answerMode, "answerMode", preferences.answerMode);
   setCheckedRadioValue(calcMode, "calcMode", preferences.calcMode);
   setCheckedRadioValue(questionMode, "questionMode", preferences.questionMode);
+  const accuracyRange = normalizeAccuracyRange(preferences.accuracyMin, preferences.accuracyMax);
+  state.accuracyMin = accuracyRange.min;
+  state.accuracyMax = accuracyRange.max;
+  syncAccuracyRangeUI();
   state.setSize = preferences.setSize;
 }
 
@@ -1314,11 +1454,14 @@ function setCheckedRadioValue(container, name, value) {
 }
 
 function saveQuizPreferences() {
+  const accuracyRange = getAccuracyRange();
   quizPreferences?.save?.({
     fields: getSelectedFields().map((definition) => definition.id),
     answerMode: getAnswerModeValue(),
     calcMode: getCalcModeValue(),
     questionMode: getQuestionModeValue(),
+    accuracyMin: accuracyRange.min,
+    accuracyMax: accuracyRange.max,
     setSize: state.setSize,
   });
 }
@@ -1350,8 +1493,10 @@ function updateStartControls() {
   const pool = getQuestionPool();
   const count = updateQuestionPoolCount(pool);
   updateSetSizeControls(count);
+  const accuracyStatsError = isAccuracyFilterActive(getAccuracyRange())
+    && state.questionAttemptStatsStatus === "unavailable";
   startButton.disabled = state.sessionStarting || count === null || count === 0;
-  startButton.textContent = count === null && state.weaknessCountError
+  startButton.textContent = count === null && (state.weaknessCountError || accuracyStatsError)
     ? "対象数を取得できません"
     : state.sessionStarting || count === null ? "準備中…" : count === 0 ? TEXT.empty : "挑戦を開始";
 }
@@ -1367,12 +1512,26 @@ function getWeaknessQuestionPool(pool, similarData) {
 }
 
 function getActiveQuestionPool(pool = getQuestionPool()) {
+  if (isAccuracyFilterActive(getAccuracyRange()) && state.questionAttemptStatsStatus !== "success") {
+    return null;
+  }
   if (getQuestionModeValue() !== "weakness") return pool;
   const similarData = similarQuestionsLoader.getCachedData();
   return similarData ? getWeaknessQuestionPool(pool, similarData) : null;
 }
 
 function updateQuestionPoolCount(pool) {
+  const needsAccuracyStats = isAccuracyFilterActive(getAccuracyRange())
+    && state.questionAttemptStatsStatus !== "success";
+  if (needsAccuracyStats) {
+    const hasError = state.questionAttemptStatsStatus === "unavailable";
+    questionCount.textContent = hasError ? "-" : "";
+    questionCount.classList.toggle("metric-loading", !hasError);
+    if (state.questionAttemptStatsStatus === "not_started") {
+      void loadQuestionAttemptCounts();
+    }
+    return null;
+  }
   const activePool = getActiveQuestionPool(pool);
   if (activePool !== null) {
     questionCount.textContent = `${activePool.length}問`;
@@ -1420,6 +1579,7 @@ function updateAdvancedSettingsSummary() {
   const calcLabels = { all: "すべて", without: "除く", only: "計算だけ" };
   answerModeSummary.textContent = `回答：${answerLabels[getAnswerModeValue()]}`;
   calcModeSummary.textContent = `計算：${calcLabels[getCalcModeValue()]}`;
+  accuracyRangeSummary.textContent = formatAccuracyRangeSummary(getAccuracyRange());
 }
 
 function updateFieldSelectionButton() {
@@ -1474,6 +1634,9 @@ function getQuestionPool() {
     if (!matchesAnswerMode(question)) {
       return false;
     }
+    if (!matchesAccuracyRange(question)) {
+      return false;
+    }
     if (selectedFields.length === FIELD_DEFINITIONS.length) {
       return true;
     }
@@ -1501,6 +1664,68 @@ function matchesCalcMode(question) {
     return question.difficulty !== "calculation_basic";
   }
   return true;
+}
+
+function getAccuracyRange() {
+  return normalizeAccuracyRange(state.accuracyMin, state.accuracyMax);
+}
+
+function matchesAccuracyRange(question) {
+  const range = getAccuracyRange();
+  if (!isAccuracyFilterActive(range)) {
+    return true;
+  }
+  if (state.questionAttemptStatsStatus !== "success") {
+    return false;
+  }
+  return matchesAccuracyStats(state.questionStats.get(String(question.id)), range);
+}
+
+function syncAccuracyRangeUI() {
+  const { min, max } = getAccuracyRange();
+  state.accuracyMin = min;
+  state.accuracyMax = max;
+  if (accuracyMinInput) {
+    accuracyMinInput.value = String(min);
+    accuracyMinInput.style.zIndex = min === max && min > 50 ? "4" : "2";
+  }
+  if (accuracyMaxInput) {
+    accuracyMaxInput.value = String(max);
+    accuracyMaxInput.style.zIndex = min === max && min > 50 ? "2" : "3";
+  }
+  if (accuracyRangeControl) {
+    accuracyRangeControl.style.setProperty("--min-ratio", String(min / ACCURACY_MAX));
+    accuracyRangeControl.style.setProperty("--max-ratio", String(max / ACCURACY_MAX));
+  }
+  if (accuracyMinLabel) {
+    accuracyMinLabel.textContent = `${min}%`;
+  }
+  if (accuracyMaxLabel) {
+    accuracyMaxLabel.textContent = `${max}%`;
+  }
+  updateAccuracyBubblePositions();
+}
+
+function updateAccuracyBubblePositions() {
+  if (!accuracyRangeTrackWrap || !accuracyMinLabel || !accuracyMaxLabel) {
+    return;
+  }
+  const trackWidth = accuracyRangeTrackWrap.clientWidth;
+  if (!trackWidth) {
+    return;
+  }
+  const { min, max } = getAccuracyRange();
+  const { minLeft, maxLeft } = computeAccuracyBubblePositions({
+    min,
+    max,
+    trackWidth,
+    thumbSize: 22,
+    minLabelWidth: accuracyMinLabel.offsetWidth || 34,
+    maxLabelWidth: accuracyMaxLabel.offsetWidth || 42,
+    gap: 6,
+  });
+  accuracyMinLabel.style.left = `${minLeft}px`;
+  accuracyMaxLabel.style.left = `${maxLeft}px`;
 }
 
 function questionMatchesField(question, definition) {
@@ -1637,7 +1862,7 @@ function grade(question) {
   trackAnalyticsEvent("quiz_answer", getQuizAnalyticsParameters(question));
   learningRecord.recordAnswer(question.id, isCorrect);
   updateSaveWarning();
-  incrementLocalQuestionAttemptCount(question.id);
+  incrementLocalQuestionAttemptCount(question.id, isCorrect);
   recordSessionChoiceStats(question, selectedChoice, isCorrect);
 
   renderAnsweredQuestion(question, response);
@@ -3222,16 +3447,24 @@ function recordSessionChoiceStats(question, selectedChoice, isCorrect) {
   state.sessionChoiceStats[question.id] = stats;
 }
 
-function incrementLocalQuestionAttemptCount(questionId) {
+function incrementLocalQuestionAttemptCount(questionId, isCorrect) {
   if (state.questionAttemptStatsStatus !== "success" || state.recordReviewMode) {
     return;
   }
   const id = String(questionId);
   const current = Number(state.questionAttemptCounts.get(id));
-  if (!Number.isFinite(current) || current < 0) {
-    return;
+  if (Number.isFinite(current) && current >= 0) {
+    state.questionAttemptCounts.set(id, current + 1);
   }
-  state.questionAttemptCounts.set(id, current + 1);
+  const stats = state.questionStats.get(id);
+  const attempts = Number(stats?.attempts);
+  const correct = Number(stats?.correct);
+  if (Number.isFinite(attempts) && attempts >= 0 && Number.isFinite(correct) && correct >= 0) {
+    state.questionStats.set(id, {
+      attempts: attempts + 1,
+      correct: correct + (isCorrect ? 1 : 0),
+    });
+  }
 }
 
 function loadPastChoiceStats(sessionId, questionIds) {
@@ -3405,7 +3638,16 @@ async function requestQuestionStats(ids, { detail = true, onCached } = {}) {
   const stats = Object.create(null);
   for (const id of ids) {
     const record = Object.hasOwn(payload.questions, id) ? payload.questions[id] : { attempts: 0, correct: 0 };
-    if (record && Number.isSafeInteger(record.attempts) && record.attempts >= 0) stats[id] = record;
+    if (
+      record
+      && Number.isSafeInteger(record.attempts)
+      && record.attempts >= 0
+      && Number.isSafeInteger(record.correct)
+      && record.correct >= 0
+      && record.correct <= record.attempts
+    ) {
+      stats[id] = record;
+    }
   }
   return stats;
 }
