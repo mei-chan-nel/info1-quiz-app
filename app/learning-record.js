@@ -277,21 +277,36 @@
     }
   }
 
+  const MAX_STREAK_DAY_DIFF = 4; // 0〜3日空いた場合は継続、4日以上空いた場合はリセット
+
   function getStreak(now = Date.now()) {
-    const dates = new Set(data.d);
-    let cursor = toJapanDateKey(now);
-    if (!dates.has(cursor)) {
-      cursor = shiftDateKey(cursor, -1);
-      if (!dates.has(cursor)) {
-        return 0;
-      }
+    const todayKey = toJapanDateKey(now);
+    const todayDay = dateKeyToUtcDay(todayKey);
+    const dates = [...new Set(data.d.filter((key) => isDateKey(key) && key <= todayKey))].sort();
+    if (!dates.length) {
+      return 0;
     }
-    let streak = 0;
-    while (dates.has(cursor)) {
+    const latestDay = dateKeyToUtcDay(dates[dates.length - 1]);
+    if (todayDay - latestDay > MAX_STREAK_DAY_DIFF) {
+      return 0;
+    }
+    let streak = 1;
+    for (let index = dates.length - 2; index >= 0; index -= 1) {
+      const nextDay = dateKeyToUtcDay(dates[index + 1]);
+      const currentDay = dateKeyToUtcDay(dates[index]);
+      if (nextDay - currentDay > MAX_STREAK_DAY_DIFF) {
+        break;
+      }
       streak += 1;
-      cursor = shiftDateKey(cursor, -1);
     }
     return streak;
+  }
+
+  function dateKeyToUtcDay(dateKey) {
+    const year = Number(dateKey.slice(0, 4));
+    const month = Number(dateKey.slice(4, 6));
+    const day = Number(dateKey.slice(6, 8));
+    return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
   }
 
   function getMutableRecord(questionId) {

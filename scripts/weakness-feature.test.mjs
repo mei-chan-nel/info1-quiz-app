@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { formatAccuracyRangeSummary, isAccuracyFilterActive, matchesAccuracyStats, normalizeAccuracyRange } from "../app/accuracy-filter.js";
+import { isAccuracyFilterActive, matchesAccuracyStats, normalizeAccuracyRange } from "../app/accuracy-filter.js";
 import { buildWeaknessWeights, isWeaknessUnlocked, selectWeaknessQuestionSet } from "../app/weakness-selection.js";
 
 const appSource = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
@@ -14,7 +14,7 @@ const questions = JSON.parse(readFileSync(new URL("../data/questions/completed_q
 const similarData = JSON.parse(readFileSync(new URL("../data/questions/similar_questions_compact.json", import.meta.url)));
 const fieldIds = ["society_security", "digital", "network", "data_db", "algorithm", "design"];
 
-test("availability resets only the question mode, while summary values follow every selection", () => {
+test("availability resets only the question mode when locked", () => {
   let selected = "weakness";
   let saved = 0;
   let wrongIds = [];
@@ -23,20 +23,12 @@ test("availability resets only the question mode, while summary values follow ev
   const questionMode = { querySelector: (query) => query.includes(":checked")
     ? { value: selected } : query.includes("'weakness'") ? weaknessInput : standardInput };
   const label = {};
-  const questionSummary = {};
-  const answerSummary = {};
-  const calcSummary = {};
-  const accuracySummary = {};
-  let answer = "unanswered";
-  let calc = "without";
-  let accuracyRange = { min: 25, max: 80 };
-  const api = new Function("document", "questionMode", "weaknessModeLabel", "questionModeSummary", "answerModeSummary",
-    "calcModeSummary", "accuracyRangeSummary", "learningRecord", "isWeaknessUnlocked", "saveQuizPreferences",
-    "getAnswerModeValue", "getCalcModeValue", "getAccuracyRange", "formatAccuracyRangeSummary",
-    `${extract("getQuestionModeValue")}\n${extract("setCheckedRadioValue")}\n${extract("updateQuestionModeAvailability")}\n${extract("updateAdvancedSettingsSummary")}\nreturn {updateQuestionModeAvailability, updateAdvancedSettingsSummary};`)(
-    { querySelector: () => ({ hidden: false }) }, questionMode, label, questionSummary, answerSummary, calcSummary,
-    accuracySummary, { getEverWrongQuestionIds: () => wrongIds }, isWeaknessUnlocked,
-    () => { saved += 1; }, () => answer, () => calc, () => accuracyRange, formatAccuracyRangeSummary,
+  const api = new Function("document", "questionMode", "weaknessModeLabel",
+    "learningRecord", "isWeaknessUnlocked", "saveQuizPreferences",
+    `${extract("getQuestionModeValue")}\n${extract("setCheckedRadioValue")}\n${extract("updateQuestionModeAvailability")}\nreturn {updateQuestionModeAvailability, getQuestionModeValue};`)(
+    { querySelector: () => ({ hidden: false }) }, questionMode, label,
+    { getEverWrongQuestionIds: () => wrongIds }, isWeaknessUnlocked,
+    () => { saved += 1; },
   );
   api.updateQuestionModeAvailability();
   assert.equal(weaknessInput.disabled, true);
@@ -48,38 +40,29 @@ test("availability resets only the question mode, while summary values follow ev
   assert.equal(weaknessInput.disabled, false);
   assert.equal(label.textContent, "苦手重点");
   selected = "weakness";
-  api.updateAdvancedSettingsSummary();
-  assert.equal(questionSummary.textContent, "出題：苦手重点");
-  assert.equal(answerSummary.textContent, "回答：未回答");
-  assert.equal(calcSummary.textContent, "計算：除く");
-  assert.equal(accuracySummary.textContent, "正答率：25 - 80%");
-  answer = "exclude_mastered";
-  calc = "only";
-  accuracyRange = { min: 0, max: 100 };
-  api.updateAdvancedSettingsSummary();
-  assert.equal(answerSummary.textContent, "回答：3回正答除く");
-  assert.equal(calcSummary.textContent, "計算：計算だけ");
-  assert.equal(accuracySummary.textContent, "正答率：0 - 100%");
   wrongIds = [];
   api.updateQuestionModeAvailability();
-  api.updateAdvancedSettingsSummary();
-  assert.equal(questionSummary.textContent, "出題：すべて");
-  assert.equal(answer, "exclude_mastered");
-  assert.equal(calc, "only");
+  assert.equal(api.getQuestionModeValue(), "standard");
 });
 
-test("question methods live first inside details, accuracy below calculation, and all four summary lines hide when open", () => {
+test("start screen puts learning summary above details without summary text, and nests fields first inside details", () => {
   const html = readFileSync(new URL("../app/index.html", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../app/styles.css", import.meta.url), "utf8");
   const details = html.match(/<details class="advanced-settings"[\s\S]*?<\/details>/)[0];
+  const recordCard = html.match(/<section class="start-record-card"[\s\S]*?<\/section>/)[0];
+  assert.ok(!html.includes('id="advancedSettingsSummary"'));
+  assert.ok(recordCard.includes('id="startStreakText"'));
+  assert.ok(recordCard.includes('id="startRecordButton"'));
+  assert.ok(recordCard.includes('id="startSolvedText"'));
+  assert.ok(recordCard.includes('id="startAccuracyText"'));
+  assert.ok(recordCard.includes('id="startProgressBar"'));
+  assert.ok(html.indexOf('id="startRecordSummary"') < html.indexOf('id="advancedSettings"'));
+  assert.ok(details.indexOf('id="fieldHeading"') > 0);
+  assert.ok(details.indexOf('id="fieldHeading"') < details.indexOf('id="questionModeHeading"'));
   assert.ok(details.indexOf('id="questionModeHeading"') < details.indexOf('id="answerModeHeading"'));
   assert.ok(details.indexOf('id="answerModeHeading"') < details.indexOf('id="calcHeading"'));
   assert.ok(details.indexOf('id="calcHeading"') < details.indexOf('id="accuracyHeading"'));
-  assert.ok(details.indexOf('id="accuracyHeading"') < details.indexOf('id="startRecordButton"'));
-  for (const id of ["questionModeSummary", "answerModeSummary", "calcModeSummary", "accuracyRangeSummary"]) {
-    assert.ok(details.includes(`id="${id}"`));
-  }
-  assert.match(css, /\.advanced-settings\[open\] \.advanced-settings-summary\s*\{\s*display: none;/);
+  assert.ok(details.includes('id="accuracyRangeShare"'));
+  assert.ok(!details.includes('id="startRecordButton"'));
 });
 
 test("all six fields, four answer filters and three calculation filters restrict the positive pool", () => {

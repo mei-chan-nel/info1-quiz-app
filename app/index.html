@@ -25,14 +25,14 @@
     <meta name="twitter:image:alt" content="情報Ⅰ Study Atlasの知識問題学習アプリ" />
     <link rel="canonical" href="https://mei-chan-nel.com/info1-quiz-app/app/" />
     <link rel="stylesheet" href="../../assets/site.css?v=2026121103" />
-    <link rel="stylesheet" href="./styles.css?v=2026122402" />
+    <link rel="stylesheet" href="./styles.css?v=2026122403" />
     <link rel="stylesheet" href="./question-view.css?v=2026113002" />
     <link rel="stylesheet" href="./issue-report.css" />
     <link rel="modulepreload" href="./question-view.js?v=2026122101" />
     <link rel="modulepreload" href="./question-selection.js" />
     <link rel="modulepreload" href="./weakness-selection.js?v=2026110307" />
     <link rel="modulepreload" href="./similar-questions.js?v=2026121310" />
-    <link rel="modulepreload" href="./accuracy-filter.js?v=2026122402" />
+    <link rel="modulepreload" href="./accuracy-filter.js?v=2026122403" />
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6257644709224446" crossorigin="anonymous"></script>
     <script src="../../assets/manual-ads.js?v=2026121701" defer></script>
@@ -90,50 +90,64 @@
               </div>
             </details>
             <div class="start-metrics" aria-label="&#20986;&#38988;&#23550;&#35937;">
-              <div>
+              <div class="metric-card">
                 <span>&#20986;&#38988;&#23550;&#35937;</span>
-                <strong class="metric-loading" id="questionCount"></strong>
+                <div class="metric-card-value">
+                  <strong class="metric-loading" id="questionCount"></strong>
+                </div>
               </div>
-              <div class="set-size-card">
+              <div class="metric-card set-size-card">
                 <span>1&#22238;</span>
                 <div class="set-size-control" aria-label="&#20986;&#38988;&#25968;">
+                  <button class="stepper-button" id="decreaseSetSizeButton" type="button" aria-label="&#20986;&#38988;&#25968;&#12434;&#28187;&#12425;&#12377;">−</button>
                   <strong id="setSizeValue">5&#21839;</strong>
-                  <div class="stepper-stack">
-                    <button class="stepper-button" id="increaseSetSizeButton" type="button" aria-label="&#20986;&#38988;&#25968;&#12434;&#22679;&#12420;&#12377;">&#9650;</button>
-                    <button class="stepper-button" id="decreaseSetSizeButton" type="button" aria-label="&#20986;&#38988;&#25968;&#12434;&#28187;&#12425;&#12377;">&#9660;</button>
-                  </div>
+                  <button class="stepper-button" id="increaseSetSizeButton" type="button" aria-label="&#20986;&#38988;&#25968;&#12434;&#22679;&#12420;&#12377;">＋</button>
                 </div>
               </div>
             </div>
           </div>
 
           <div class="start-controls">
-            <section class="control-section" aria-labelledby="fieldHeading">
-              <div class="control-head">
-                <h2 id="fieldHeading">&#20986;&#38988;&#20998;&#37326;</h2>
-                <button class="text-button" id="clearFiltersButton" type="button">全解除</button>
+            <section class="start-record-card" id="startRecordSummary" aria-label="学習履歴の概要">
+              <div class="start-record-head">
+                <p class="start-record-streak" id="startStreakText">0日連続学習中</p>
+                <button class="text-button start-record-detail-button" id="startRecordButton" type="button">詳細を見る</button>
               </div>
-              <div class="field-filters" id="fieldFilters">
-                <label class="field-chip"><input type="checkbox" value="society_security" checked /><span>社会・セキュリティ</span></label>
-                <label class="field-chip"><input type="checkbox" value="digital" checked /><span>デジタル表現</span></label>
-                <label class="field-chip"><input type="checkbox" value="network" checked /><span>ネットワーク</span></label>
-                <label class="field-chip"><input type="checkbox" value="data_db" checked /><span>データ活用・DB</span></label>
-                <label class="field-chip"><input type="checkbox" value="algorithm" checked /><span>アルゴリズム</span></label>
-                <label class="field-chip"><input type="checkbox" value="design" checked /><span>情報デザイン</span></label>
+              <div class="start-record-metrics">
+                <div class="start-record-metric">
+                  <span>解いた問題</span>
+                  <strong id="startSolvedText">―</strong>
+                </div>
+                <div class="start-record-metric">
+                  <span>累計正答率</span>
+                  <strong id="startAccuracyText">0%</strong>
+                </div>
+              </div>
+              <div class="start-record-progress" id="startProgressBar" role="progressbar" aria-label="全体の学習進捗" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <span class="start-record-progress-fill" id="startProgressFill"></span>
               </div>
             </section>
 
             <details class="advanced-settings" id="advancedSettings">
               <summary>
                 <span id="advancedSettingsLabel">＋ 詳細な設定</span>
-                <span class="advanced-settings-summary" id="advancedSettingsSummary">
-                  <span id="questionModeSummary">出題方法：すべて</span>
-                  <span id="answerModeSummary">回答状況：すべて</span>
-                  <span id="calcModeSummary">計算問題：すべて</span>
-                  <span id="accuracyRangeSummary">正答率：0 - 100%</span>
-                </span>
               </summary>
               <div class="advanced-settings-body">
+                <section class="control-section" aria-labelledby="fieldHeading">
+                  <div class="control-head">
+                    <h2 id="fieldHeading">&#20986;&#38988;&#20998;&#37326;</h2>
+                    <button class="text-button" id="clearFiltersButton" type="button">全解除</button>
+                  </div>
+                  <div class="field-filters" id="fieldFilters">
+                    <label class="field-chip"><input type="checkbox" value="society_security" checked /><span>社会・セキュリティ</span></label>
+                    <label class="field-chip"><input type="checkbox" value="digital" checked /><span>デジタル表現</span></label>
+                    <label class="field-chip"><input type="checkbox" value="network" checked /><span>ネットワーク</span></label>
+                    <label class="field-chip"><input type="checkbox" value="data_db" checked /><span>データ活用・DB</span></label>
+                    <label class="field-chip"><input type="checkbox" value="algorithm" checked /><span>アルゴリズム</span></label>
+                    <label class="field-chip"><input type="checkbox" value="design" checked /><span>情報デザイン</span></label>
+                  </div>
+                </section>
+
                 <section class="control-section" aria-labelledby="questionModeHeading">
                   <h2 id="questionModeHeading">出題方法</h2>
                   <div class="segmented-control question-mode-control" id="questionMode" role="radiogroup" aria-label="出題方法">
@@ -171,37 +185,41 @@
                 </section>
 
                 <section class="control-section" aria-labelledby="accuracyHeading">
-                  <h2 id="accuracyHeading">正答率</h2>
+                  <div class="accuracy-heading-row">
+                    <h2 id="accuracyHeading">正答率</h2>
+                    <span class="accuracy-range-share" id="accuracyRangeShare"></span>
+                  </div>
                   <div class="accuracy-range-control" id="accuracyRangeControl">
                     <div class="accuracy-range-values" aria-hidden="true">
                       <output class="accuracy-range-bubble" id="accuracyMinLabel" for="accuracyMinInput">0%</output>
                       <output class="accuracy-range-bubble" id="accuracyMaxLabel" for="accuracyMaxInput">100%</output>
                     </div>
-                    <div class="accuracy-range-histogram" id="accuracyHistogram" aria-hidden="true" hidden>
-                      <svg class="accuracy-range-histogram-svg" viewBox="0 0 100 32" preserveAspectRatio="none" focusable="false">
-                        <defs>
-                          <clipPath id="accuracyHistogramClip">
-                            <rect id="accuracyHistogramClipRect" x="0" y="0" width="100" height="32" />
-                          </clipPath>
-                        </defs>
-                        <path class="accuracy-histogram-area-muted" id="accuracyHistogramAreaMuted" d="" />
-                        <path class="accuracy-histogram-line-muted" id="accuracyHistogramLineMuted" d="" vector-effect="non-scaling-stroke" />
-                        <g clip-path="url(#accuracyHistogramClip)">
-                          <path class="accuracy-histogram-area-active" id="accuracyHistogramAreaActive" d="" />
-                          <path class="accuracy-histogram-line-active" id="accuracyHistogramLineActive" d="" vector-effect="non-scaling-stroke" />
-                        </g>
-                      </svg>
-                    </div>
-                    <div class="accuracy-range-track-wrap" id="accuracyRangeTrackWrap">
-                      <div class="accuracy-range-track" aria-hidden="true">
-                        <div class="accuracy-range-fill" id="accuracyRangeFill"></div>
+                    <div class="accuracy-range-stage" id="accuracyRangeStage">
+                      <div class="accuracy-range-histogram" id="accuracyHistogram" aria-hidden="true" hidden>
+                        <svg class="accuracy-range-histogram-svg" viewBox="0 0 100 48" preserveAspectRatio="none" focusable="false">
+                          <defs>
+                            <clipPath id="accuracyHistogramClip">
+                              <rect id="accuracyHistogramClipRect" x="0" y="0" width="100" height="48" />
+                            </clipPath>
+                          </defs>
+                          <path class="accuracy-histogram-area-muted" id="accuracyHistogramAreaMuted" d="" />
+                          <path class="accuracy-histogram-line-muted" id="accuracyHistogramLineMuted" d="" vector-effect="non-scaling-stroke" />
+                          <g clip-path="url(#accuracyHistogramClip)">
+                            <path class="accuracy-histogram-area-active" id="accuracyHistogramAreaActive" d="" />
+                            <path class="accuracy-histogram-line-active" id="accuracyHistogramLineActive" d="" vector-effect="non-scaling-stroke" />
+                          </g>
+                        </svg>
                       </div>
-                      <input class="accuracy-range-input accuracy-range-input--min" id="accuracyMinInput" type="range" min="0" max="100" step="1" value="0" aria-label="正答率の下限（%）" />
-                      <input class="accuracy-range-input accuracy-range-input--max" id="accuracyMaxInput" type="range" min="0" max="100" step="1" value="100" aria-label="正答率の上限（%）" />
+                      <div class="accuracy-range-track-wrap" id="accuracyRangeTrackWrap">
+                        <div class="accuracy-range-track" aria-hidden="true">
+                          <div class="accuracy-range-fill" id="accuracyRangeFill"></div>
+                        </div>
+                        <input class="accuracy-range-input accuracy-range-input--min" id="accuracyMinInput" type="range" min="0" max="100" step="5" value="0" aria-label="正答率の下限（%）" />
+                        <input class="accuracy-range-input accuracy-range-input--max" id="accuracyMaxInput" type="range" min="0" max="100" step="5" value="100" aria-label="正答率の上限（%）" />
+                      </div>
                     </div>
                   </div>
                 </section>
-                <button class="secondary-button advanced-record-button" id="startRecordButton" type="button">学習記録を見る</button>
               </div>
             </details>
 
@@ -399,9 +417,9 @@
     <script src="./question-data.js?v=249a5ca49d"></script>
     <script src="./tag-challenge.js?v=2026121310"></script>
     <script src="./startup.js?v=2026121310"></script>
-    <script src="./learning-record.js?v=2026121202"></script>
-    <script src="./quiz-preferences.js?v=2026122401"></script>
-    <script src="./app.js?v=2026122403" type="module"></script>
+    <script src="./learning-record.js?v=2026122401"></script>
+    <script src="./quiz-preferences.js?v=2026122402"></script>
+    <script src="./app.js?v=2026122404" type="module"></script>
     <script src="./issue-report.js?v=2026121202" type="module"></script>
   </body>
 </html>

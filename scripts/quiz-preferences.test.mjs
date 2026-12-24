@@ -79,13 +79,13 @@ test("every supported answer and calculation mode round-trips", () => {
   for (const answerMode of answerModes) {
     for (const calcMode of calcModes) {
       const { api } = createPreferences();
-      api.save({ fields: ["algorithm"], answerMode, calcMode, accuracyMin: 75, accuracyMax: 75, setSize: 23 });
+      api.save({ fields: ["algorithm"], answerMode, calcMode, accuracyMin: 70, accuracyMax: 75, setSize: 23 });
       assert.deepEqual(plain(api.load()), {
         fields: ["algorithm"],
         answerMode,
         questionMode: "standard",
         calcMode,
-        accuracyMin: 75,
+        accuracyMin: 70,
         accuracyMax: 75,
         setSize: 23,
       });
@@ -168,9 +168,12 @@ test("question modes round-trip and old v1 settings default to standard and 0-10
 
 test("invalid accuracy bounds fall back to 0-100%", () => {
   for (const [accuracyMin, accuracyMax] of [
-    [-1, 50],
-    [50, 101],
+    [-5, 50],
+    [50, 105],
     [70, 30],
+    [75, 75],
+    [12, 80],
+    [10, 73],
     [12.5, 80],
     ["10", 90],
     [10, null],

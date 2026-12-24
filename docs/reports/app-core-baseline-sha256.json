@@ -1,15 +1,15 @@
 {
-  "app/index.html": "fcdadd217e1d57ab98be651b8d63b4d7e317d334ec4d0ce7bf23c6565ed083c7",
-  "app/app.js": "8b25b5787f7ad8f1403799bcab00e931cb3e44131944d147f464358f7a277242",
+  "app/index.html": "e0a870bf770dba78dba8abba72b851f4588566499d5b20befccb7f05ed4f1913",
+  "app/app.js": "d3bad7375c3401aea128c77cc8c7e90b2134c785c012c1c9c718a466a6e7ec26",
   "app/question-data.js": "050a47c574de49648825873a234c32120db082270e47a6bcaab915d6b1b99351",
   "app/question-selection.js": "c7b4f8de930893905bd1b7c3258f0e9d5868a12f435ce2644d58812f93d1eb28",
   "app/similar-questions.js": "8ee6db548333080c41a4d4cf03f96f5d23c9771f585cccc78712cccaee1e455f",
   "app/startup.js": "5a4ecb145119c5479cdff38ba5001a80190984acfcb59050524d3ab94c2acd35",
-  "app/styles.css": "6c3ba2943df4ff5f9127cc6db198f6f19dd50459a746f887720eb88152233b80",
+  "app/styles.css": "99a28c6536e416c66391c431e92ba524e76bf52cea5f17cf4f786174f1a4430b",
   "app/question-view.js": "d53de4a4025bd33d0a5a2a6eaa28f1fcfa417761e7d2950aece77ab2db1500ea",
   "app/question-view.css": "7fa988f9626e6a4515f66e420f1ecb9667486ea7f52ebb63e40f88c8051c49f9",
   "app/issue-report.js": "4786d252751aee4f549d585f48308945b240a53d48175f0c06763a5f15c05ff0",
   "app/issue-report.css": "fbbfcc9ebf2db74a259533c9293e8c28ff32f3e37bccf0fa5bbd4af2be9395d3",
-  "app/learning-record.js": "cd6b268b732d207ef78465c967b1cb1908676d1beca29bd6d74cc1ab155079ec",
+  "app/learning-record.js": "fed274e854aa0301b2f511fc7eab52d5f6ff7d9912505e265f991a49e2f8e565",
   "app/tag-challenge.js": "bf88b81b8b4a6399b1997197e01c8a3ce84245c6e744941ae441ee6e13f66d15"
 }

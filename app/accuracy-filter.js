@@ -1,7 +1,18 @@
 export const ACCURACY_MIN = 0;
 export const ACCURACY_MAX = 100;
+export const ACCURACY_STEP = 5;
+export const ACCURACY_MIN_GAP = 5;
 export const LOW_ATTEMPT_THRESHOLD = 20;
 export const LOW_ATTEMPT_FALLBACK_RATE = 75;
+
+export function snapAccuracyValue(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    return ACCURACY_MIN;
+  }
+  const snapped = Math.round(num / ACCURACY_STEP) * ACCURACY_STEP;
+  return Math.min(ACCURACY_MAX, Math.max(ACCURACY_MIN, snapped));
+}
 
 export function normalizeAccuracyRange(min, max) {
   const validMin = typeof min === "number" && Number.isInteger(min);
@@ -11,7 +22,9 @@ export function normalizeAccuracyRange(min, max) {
     || !validMax
     || min < ACCURACY_MIN
     || max > ACCURACY_MAX
-    || min > max
+    || min % ACCURACY_STEP !== 0
+    || max % ACCURACY_STEP !== 0
+    || max - min < ACCURACY_MIN_GAP
   ) {
     return { min: ACCURACY_MIN, max: ACCURACY_MAX };
   }
@@ -48,9 +61,11 @@ export function matchesAccuracyStats(statsRow, range) {
   return rate >= normalized.min && rate <= normalized.max;
 }
 
-export function formatAccuracyRangeSummary(range) {
-  const normalized = normalizeAccuracyRange(range?.min, range?.max);
-  return `正答率：${normalized.min} - ${normalized.max}%`;
+export function formatAccuracyRangeShare(matchedCount, baseCount) {
+  const matched = Math.max(0, Math.floor(Number(matchedCount) || 0));
+  const base = Math.max(0, Math.floor(Number(baseCount) || 0));
+  const percent = base > 0 ? Math.round((matched / base) * 100) : 0;
+  return `全体の${percent}%（${matched}問）`;
 }
 
 export function computeAccuracyBubblePositions({
@@ -108,8 +123,8 @@ export function buildAccuracyHistogramPaths(
   rates,
   {
     width = 100,
-    height = 32,
-    topPadding = 3,
+    height = 48,
+    topPadding = 4,
     sigma = 3.5,
   } = {},
 ) {

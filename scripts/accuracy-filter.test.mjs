@@ -3,34 +3,57 @@ import test from "node:test";
 import {
   ACCURACY_MAX,
   ACCURACY_MIN,
+  ACCURACY_MIN_GAP,
+  ACCURACY_STEP,
   LOW_ATTEMPT_FALLBACK_RATE,
   LOW_ATTEMPT_THRESHOLD,
   buildAccuracyHistogramPaths,
   computeAccuracyBubblePositions,
-  formatAccuracyRangeSummary,
+  formatAccuracyRangeShare,
   getEffectiveQuestionAccuracy,
   isAccuracyFilterActive,
   matchesAccuracyStats,
   normalizeAccuracyRange,
+  snapAccuracyValue,
 } from "../app/accuracy-filter.js";
 
 test("constants match specification", () => {
   assert.equal(ACCURACY_MIN, 0);
   assert.equal(ACCURACY_MAX, 100);
+  assert.equal(ACCURACY_STEP, 5);
+  assert.equal(ACCURACY_MIN_GAP, 5);
   assert.equal(LOW_ATTEMPT_THRESHOLD, 20);
   assert.equal(LOW_ATTEMPT_FALLBACK_RATE, 75);
 });
 
-test("normalizeAccuracyRange accepts valid integer ranges including equal bounds and resets invalid values", () => {
+test("snapAccuracyValue rounds to nearest 5% and clamps to 0-100", () => {
+  assert.equal(snapAccuracyValue(-12), 0);
+  assert.equal(snapAccuracyValue(0), 0);
+  assert.equal(snapAccuracyValue(2), 0);
+  assert.equal(snapAccuracyValue(3), 5);
+  assert.equal(snapAccuracyValue(47.4), 45);
+  assert.equal(snapAccuracyValue(47.5), 50);
+  assert.equal(snapAccuracyValue(98), 100);
+  assert.equal(snapAccuracyValue(120), 100);
+  assert.equal(snapAccuracyValue(Number.NaN), 0);
+});
+
+test("normalizeAccuracyRange accepts valid 5%-step non-overlapping ranges and resets invalid values", () => {
   assert.deepEqual(normalizeAccuracyRange(0, 100), { min: 0, max: 100 });
   assert.deepEqual(normalizeAccuracyRange(25, 80), { min: 25, max: 80 });
-  assert.deepEqual(normalizeAccuracyRange(75, 75), { min: 75, max: 75 });
-  assert.deepEqual(normalizeAccuracyRange(0, 0), { min: 0, max: 0 });
-  assert.deepEqual(normalizeAccuracyRange(100, 100), { min: 100, max: 100 });
+  assert.deepEqual(normalizeAccuracyRange(70, 75), { min: 70, max: 75 });
+  assert.deepEqual(normalizeAccuracyRange(0, 5), { min: 0, max: 5 });
+  assert.deepEqual(normalizeAccuracyRange(95, 100), { min: 95, max: 100 });
 
+  // Disallow equal bounds (overlap), non-multiples of 5, inverted, out-of-range, non-integer
+  assert.deepEqual(normalizeAccuracyRange(75, 75), { min: 0, max: 100 });
+  assert.deepEqual(normalizeAccuracyRange(0, 0), { min: 0, max: 100 });
+  assert.deepEqual(normalizeAccuracyRange(100, 100), { min: 0, max: 100 });
+  assert.deepEqual(normalizeAccuracyRange(12, 80), { min: 0, max: 100 });
+  assert.deepEqual(normalizeAccuracyRange(10, 73), { min: 0, max: 100 });
   assert.deepEqual(normalizeAccuracyRange(80, 20), { min: 0, max: 100 });
-  assert.deepEqual(normalizeAccuracyRange(-1, 50), { min: 0, max: 100 });
-  assert.deepEqual(normalizeAccuracyRange(50, 101), { min: 0, max: 100 });
+  assert.deepEqual(normalizeAccuracyRange(-5, 50), { min: 0, max: 100 });
+  assert.deepEqual(normalizeAccuracyRange(50, 105), { min: 0, max: 100 });
   assert.deepEqual(normalizeAccuracyRange(12.5, 50), { min: 0, max: 100 });
   assert.deepEqual(normalizeAccuracyRange("10", 50), { min: 0, max: 100 });
   assert.deepEqual(normalizeAccuracyRange(undefined, undefined), { min: 0, max: 100 });
@@ -38,10 +61,10 @@ test("normalizeAccuracyRange accepts valid integer ranges including equal bounds
 
 test("isAccuracyFilterActive distinguishes full default range from restricted ranges", () => {
   assert.equal(isAccuracyFilterActive({ min: 0, max: 100 }), false);
-  assert.equal(isAccuracyFilterActive({ min: 1, max: 100 }), true);
-  assert.equal(isAccuracyFilterActive({ min: 0, max: 99 }), true);
-  assert.equal(isAccuracyFilterActive({ min: 75, max: 75 }), true);
-  assert.equal(isAccuracyFilterActive({ min: 90, max: 10 }), false);
+  assert.equal(isAccuracyFilterActive({ min: 5, max: 100 }), true);
+  assert.equal(isAccuracyFilterActive({ min: 0, max: 95 }), true);
+  assert.equal(isAccuracyFilterActive({ min: 70, max: 75 }), true);
+  assert.equal(isAccuracyFilterActive({ min: 75, max: 75 }), false);
 });
 
 test("getEffectiveQuestionAccuracy treats fewer than 20 attempts or missing/invalid rows as 75%", () => {
@@ -57,10 +80,8 @@ test("getEffectiveQuestionAccuracy treats fewer than 20 attempts or missing/inva
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 10 }), 50);
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 15 }), 75);
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 20 }), 100);
-  // Rounding check: 13/20 = 65%, 1/3 of 300 -> 33%, 2/3 of 300 -> 67%
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 300, correct: 100 }), 33);
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 300, correct: 200 }), 67);
-  // Clamp correct above attempts defensively
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 25 }), 100);
 });
 
@@ -69,28 +90,26 @@ test("matchesAccuracyStats handles boundaries and low-attempt fallback accuratel
   const exact60 = { attempts: 20, correct: 12 }; // 60%
   const exact75 = { attempts: 20, correct: 15 }; // 75%
 
-  // Inactive default range always matches even without stats
   assert.equal(matchesAccuracyStats(undefined, { min: 0, max: 100 }), true);
   assert.equal(matchesAccuracyStats(lowAttempts, { min: 0, max: 100 }), true);
 
-  // Low-attempt questions (treated as 75%)
   assert.equal(matchesAccuracyStats(lowAttempts, { min: 0, max: 75 }), true);
   assert.equal(matchesAccuracyStats(lowAttempts, { min: 75, max: 100 }), true);
-  assert.equal(matchesAccuracyStats(lowAttempts, { min: 75, max: 75 }), true);
-  assert.equal(matchesAccuracyStats(lowAttempts, { min: 0, max: 74 }), false);
-  assert.equal(matchesAccuracyStats(lowAttempts, { min: 76, max: 100 }), false);
+  assert.equal(matchesAccuracyStats(lowAttempts, { min: 70, max: 75 }), true);
+  assert.equal(matchesAccuracyStats(lowAttempts, { min: 0, max: 70 }), false);
+  assert.equal(matchesAccuracyStats(lowAttempts, { min: 80, max: 100 }), false);
 
-  // Exact boundaries for >= 20 attempts
-  assert.equal(matchesAccuracyStats(exact60, { min: 60, max: 60 }), true);
-  assert.equal(matchesAccuracyStats(exact60, { min: 61, max: 100 }), false);
-  assert.equal(matchesAccuracyStats(exact60, { min: 0, max: 59 }), false);
-  assert.equal(matchesAccuracyStats(exact75, { min: 75, max: 75 }), true);
+  assert.equal(matchesAccuracyStats(exact60, { min: 55, max: 60 }), true);
+  assert.equal(matchesAccuracyStats(exact60, { min: 65, max: 100 }), false);
+  assert.equal(matchesAccuracyStats(exact60, { min: 0, max: 55 }), false);
+  assert.equal(matchesAccuracyStats(exact75, { min: 75, max: 80 }), true);
 });
 
-test("formatAccuracyRangeSummary renders the requested Japanese summary format", () => {
-  assert.equal(formatAccuracyRangeSummary({ min: 0, max: 100 }), "正答率：0 - 100%");
-  assert.equal(formatAccuracyRangeSummary({ min: 30, max: 80 }), "正答率：30 - 80%");
-  assert.equal(formatAccuracyRangeSummary({ min: 75, max: 75 }), "正答率：75 - 75%");
+test("formatAccuracyRangeShare formats matched percent and question count", () => {
+  assert.equal(formatAccuracyRangeShare(1112, 1635), "全体の68%（1112問）");
+  assert.equal(formatAccuracyRangeShare(1635, 1635), "全体の100%（1635問）");
+  assert.equal(formatAccuracyRangeShare(0, 1635), "全体の0%（0問）");
+  assert.equal(formatAccuracyRangeShare(0, 0), "全体の0%（0問）");
 });
 
 test("computeAccuracyBubblePositions prevents overlap and stays within track bounds", () => {
@@ -103,12 +122,10 @@ test("computeAccuracyBubblePositions prevents overlap and stays within track bou
 
   for (const [min, max] of [
     [0, 100],
-    [0, 0],
-    [75, 75],
-    [100, 100],
-    [48, 52],
     [0, 5],
+    [70, 75],
     [95, 100],
+    [45, 55],
   ]) {
     const { minLeft, maxLeft } = computeAccuracyBubblePositions({
       min,
@@ -156,35 +173,35 @@ test("buildAccuracyHistogramPaths returns empty paths when no valid rates exist"
   });
 });
 
-test("buildAccuracyHistogramPaths creates a smooth peak at the target rate and tapers to baseline", () => {
-  const result = buildAccuracyHistogramPaths([75], { width: 100, height: 32, topPadding: 3, sigma: 3.5 });
+test("buildAccuracyHistogramPaths uses default 48px height and tapers smoothly to baseline", () => {
+  const result = buildAccuracyHistogramPaths([75]);
   assert.equal(result.hasData, true);
   assert.equal(result.total, 1);
-  assert.ok(result.areaPath.endsWith("L100 32 L0 32 Z"));
+  assert.ok(result.areaPath.endsWith("L100 48 L0 48 Z"));
 
   const points = parsePoints(result.linePath);
   assert.equal(points.length, 101);
   assert.equal(points[75][0], 75);
-  assert.equal(points[75][1], 3);
-  assert.equal(points[0][1], 32);
-  assert.ok(points[65][1] > points[75][1] && points[65][1] < 32);
-  assert.ok(points[85][1] > points[75][1] && points[85][1] < 32);
+  assert.equal(points[75][1], 4);
+  assert.equal(points[0][1], 48);
+  assert.ok(points[65][1] > points[75][1] && points[65][1] < 48);
+  assert.ok(points[85][1] > points[75][1] && points[85][1] < 48);
 });
 
 test("buildAccuracyHistogramPaths normalizes multi-peak distributions and responds to subset changes", () => {
-  const full = buildAccuracyHistogramPaths([30, 30, 75, 75, 75, 75], { width: 100, height: 32, topPadding: 3 });
+  const full = buildAccuracyHistogramPaths([30, 30, 75, 75, 75, 75]);
   const fullPoints = parsePoints(full.linePath);
-  assert.equal(fullPoints[75][1], 3);
-  assert.ok(fullPoints[30][1] > fullPoints[75][1] && fullPoints[30][1] < 32);
+  assert.equal(fullPoints[75][1], 4);
+  assert.ok(fullPoints[30][1] > fullPoints[75][1] && fullPoints[30][1] < 48);
   for (const [x, y] of fullPoints) {
     assert.ok(x >= 0 && x <= 100);
-    assert.ok(y >= 3 && y <= 32);
+    assert.ok(y >= 4 && y <= 48);
   }
 
-  const subset = buildAccuracyHistogramPaths([30, 30], { width: 100, height: 32, topPadding: 3 });
+  const subset = buildAccuracyHistogramPaths([30, 30]);
   const subsetPoints = parsePoints(subset.linePath);
   assert.notEqual(full.linePath, subset.linePath);
   assert.notEqual(full.areaPath, subset.areaPath);
-  assert.equal(subsetPoints[30][1], 3);
-  assert.equal(subsetPoints[75][1], 32);
+  assert.equal(subsetPoints[30][1], 4);
+  assert.equal(subsetPoints[75][1], 48);
 });

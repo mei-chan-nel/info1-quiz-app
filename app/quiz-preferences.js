@@ -81,7 +81,9 @@
       && Number.isInteger(value.accuracyMax)
       && value.accuracyMin >= DEFAULTS.accuracyMin
       && value.accuracyMax <= DEFAULTS.accuracyMax
-      && value.accuracyMin <= value.accuracyMax
+      && value.accuracyMin % 5 === 0
+      && value.accuracyMax % 5 === 0
+      && value.accuracyMax - value.accuracyMin >= 5
     );
 
     return {
