@@ -85,13 +85,13 @@ function extractFunction(name) {
 
 function createRenderer(termGuides, choiceReasons = false) {
   return new Function(
-    "state", "shouldShowChoiceReasonList", "buildExplanation", "renderQuestionLearningHistory", "formatChoice", "TEXT",
+    "state", "shouldShowChoiceReasonList", "buildExplanation", "formatChoice", "TEXT",
     `${extractFunction("escapeHtml")}
      ${extractFunction("renderSummaryRelatedTerms")}
      ${extractFunction("renderSummaryExplanation")}
      return { related: renderSummaryRelatedTerms, explanation: renderSummaryExplanation };`,
   )(
-    { termGuides }, () => choiceReasons, () => "既存の解説", (id) => `<div>履歴：${id}</div>`,
+    { termGuides }, () => choiceReasons, () => "既存の解説",
     (choice) => choice.text, { answer: "正答" },
   );
 }
@@ -129,13 +129,13 @@ test("term labels and URLs are escaped as HTML", () => {
   assert.match(html, /href="\/terms\/test\/\?a=1&amp;b=&quot;x&quot;"/);
 });
 
-test("terms are between the unchanged explanation and history for both answer formats", () => {
+test("terms appear after the unchanged explanation without learning history for both answer formats", () => {
   for (const choiceReasons of [false, true]) {
     const question = { id: "q1", tags: ["DNS"] };
     const html = createRenderer({ DNS: { url: "/terms/dns/" } }, choiceReasons)
       .explanation(question, {}, { text: "正解の選択肢" });
     assert.equal(html.includes("<p>正答: 正解の選択肢</p>"), !choiceReasons);
     assert.ok(html.indexOf('<p class="explanation">既存の解説</p>') < html.indexOf("関連する用語"));
-    assert.ok(html.indexOf("関連する用語") < html.indexOf("<div>履歴：q1</div>"));
+    assert.doesNotMatch(html, /question-learning-history|これまで/);
   }
 });

@@ -2287,7 +2287,6 @@ function renderSummaryExplanation(question, selectedChoice, correctChoice) {
       ${answer}
       <p class="explanation">${escapeHtml(buildExplanation(question, selectedChoice, correctChoice))}</p>
       ${renderSummaryRelatedTerms(question)}
-      ${renderQuestionLearningHistory(question.id)}
     </section>
   `;
 }
@@ -2836,24 +2835,6 @@ function renderQuestionCheckButton(questionId) {
       data-check-question="${escapeHtml(questionId)}" aria-pressed="${checked}">
       ${checked ? "保存済み" : "保存"}
     </button>
-  `;
-}
-
-function renderQuestionLearningHistory(questionId) {
-  const record = learningRecord.getQuestion(questionId);
-  if (!record.history) {
-    return "";
-  }
-  const recent = record.history.slice(-12);
-  const marks = [...recent]
-    .map((value) => `<span class="${value === "1" ? "right" : "wrong"}">${value === "1" ? "○" : "×"}</span>`)
-    .join("");
-  const omitted = record.history.length > recent.length ? `<span class="history-ellipsis">…</span>` : "";
-  return `
-    <div class="question-learning-history" aria-label="この問題の回答履歴">
-      <span>これまで ${record.correct}/${record.attempts}</span>
-      <span class="history-marks">${omitted}${marks}</span>
-    </div>
   `;
 }
 

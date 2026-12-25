@@ -1271,37 +1271,6 @@ h1 {
   text-underline-offset: 2px;
 }
 
-.question-learning-history {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-
-.history-marks {
-  display: inline-flex;
-  gap: 3px;
-  font-weight: 900;
-}
-
-.history-marks .right {
-  color: var(--right);
-}
-
-.history-marks .wrong {
-  color: var(--wrong);
-}
-
-.history-ellipsis {
-  color: var(--muted);
-}
-
 .view-heading {
   display: flex;
   align-items: flex-start;
