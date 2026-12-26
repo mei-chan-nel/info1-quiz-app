@@ -85,6 +85,7 @@ test("route 1 prioritizes unread term, then balances to Lab after 2 consecutive 
   });
   assert.equal(first.type, "term");
   assert.equal(first.tag, "10進数");
+  assert.equal(first.label, "10進数の解説を読む");
   assert.equal(first.transitionMode, "infinite_scroll");
 
   let recState = recordRecommendationImpression(storage, loadRecommendationState(storage), first);
@@ -106,6 +107,7 @@ test("route 1 prioritizes unread term, then balances to Lab after 2 consecutive 
   assert.equal(balanced.type, "lab");
   assert.equal(balanced.labId, "radix-conversion");
   assert.equal(balanced.url, "/lab/radix-conversion/");
+  assert.equal(balanced.label, "Interactive Lab「進数の変換」を試す");
   assert.equal(balanced.transitionMode, "infinite_scroll");
 
   const afterLab = recordRecommendationImpression(storage, recState, balanced);
@@ -142,6 +144,7 @@ test("route 1 falls back to wrong_review when term and lab candidates are unavai
     storage,
   });
   assert.equal(rec.type, "wrong_review");
+  assert.equal(rec.label, "間違えたままの問題（5題）に挑戦する");
   assert.equal(rec.transitionMode, "in_app");
 
   const none = selectSummaryRecommendation({
@@ -164,6 +167,7 @@ test("route 2 checks quick_try (>=50 correct and >=70%), wrong_review (>=5), the
   });
   assert.equal(quick.type, "quick_try");
   assert.equal(quick.url, QUICK_TRY_URL);
+  assert.equal(quick.label, "実戦演習（クイックトライ）に挑戦する");
   assert.equal(quick.transitionMode, "same_tab");
 
   const notEnoughCorrect = selectSummaryRecommendation({
@@ -173,6 +177,7 @@ test("route 2 checks quick_try (>=50 correct and >=70%), wrong_review (>=5), the
     storage,
   });
   assert.equal(notEnoughCorrect.type, "wrong_review");
+  assert.equal(notEnoughCorrect.label, "間違えたままの問題（5題）に挑戦する");
 
   const courseFocus = selectSummaryRecommendation({
     wrongQuestions: [],
@@ -180,9 +185,9 @@ test("route 2 checks quick_try (>=50 correct and >=70%), wrong_review (>=5), the
     wrongQuestionIds: ["1", "2"],
     storage,
   });
-  assert.equal(courseFocus.type, "programming_q3");
+  assert.equal(courseFocus.type, "programming_course");
   assert.equal(courseFocus.url, PROGRAMMING_COURSE_URL);
-  assert.equal(courseFocus.badge, "第3問対策におすすめ");
+  assert.equal(courseFocus.label, "プログラミング最短学習コースで学ぶ");
 });
 
 test("evaluateProgrammingQ3Status applies 20pt/50pt window rules across mock exams and quick-try", () => {
@@ -328,7 +333,7 @@ test("cooldown enforces 3-turn URL display gap, 5-turn URL click gap, and 2-turn
       storage,
       recState: state,
     }).type,
-    "programming_q3",
+    "programming_course",
   );
   // ExcludeKeys swaps away from copyright term cleanly
   assert.equal(

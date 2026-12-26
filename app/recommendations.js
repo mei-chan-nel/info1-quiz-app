@@ -90,94 +90,28 @@ export const SUPPLEMENTAL_TAG_TO_LAB = Object.freeze({
 const IMAGE_CONTEXT_TAGS = new Set(["画像", "ピクセル", "解像度", "RGB", "CMYK"]);
 
 export const LAB_CATALOG = Object.freeze({
-  "color-vision": {
-    title: "色覚シミュレーター",
-    shortDescription: "色に頼らない見やすい伝え方を実際に比較できます。",
-  },
-  "cpu-memory": {
-    title: "CPUと記憶装置",
-    shortDescription: "命令の実行とキャッシュの動きを動かして確かめられます。",
-  },
-  "crypto-communication": {
-    title: "暗号通信シミュレーター",
-    shortDescription: "共通鍵・公開鍵・認証の役割を通信実験で体験できます。",
-  },
-  "digital-audio": {
-    title: "音のデジタル化",
-    shortDescription: "標本化周波数と量子化ビット数の違いを音と波形で比べられます。",
-  },
-  "digital-image": {
-    title: "画像のデジタル化",
-    shortDescription: "画素数や色表現を変えて元画像と見比べられます。",
-  },
-  flowchart: {
-    title: "フローチャートをつくる",
-    shortDescription: "分岐や繰返しの手順を1ステップずつ動かして確かめられます。",
-  },
-  "image-compression": {
-    title: "画像圧縮",
-    shortDescription: "6形式の圧縮率と画質の違いを拡大して比べられます。",
-  },
-  "logic-circuit": {
-    title: "論理回路をつくる",
-    shortDescription: "AND・OR・NOTをつないで出力と真理値表を確認できます。",
-  },
-  "os-work": {
-    title: "OSの仕事",
-    shortDescription: "CPUの時間分割とメモリ管理の仕組みを観察できます。",
-  },
-  "packet-routing": {
-    title: "パケット通信とルーティング",
-    shortDescription: "ルータの判断と経路更新を動かして理解できます。",
-  },
-  "radix-conversion": {
-    title: "進数の変換",
-    shortDescription: "2・10・16進数の変換を途中計算つきで試せます。",
-  },
-  "relational-database": {
-    title: "リレーショナルデータベース",
-    shortDescription: "選択・射影・結合を操作して表の仕組みを体感できます。",
-  },
-  "thinking-tools": {
-    title: "思考ツール",
-    shortDescription: "問題解決の整理手法を段階ごとに体験できます。",
-  },
-  statistics: {
-    title: "統計・データ分析",
-    shortDescription: "実データを使ってグラフや集計の読み方を比べられます。",
-  },
-  "statistics/correlation": {
-    title: "散布図と相関・回帰",
-    shortDescription: "散布図や相関係数の変化を動かして確認できます。",
-  },
-  "statistics/crosstab": {
-    title: "クロス集計",
-    shortDescription: "集計の軸を変えてデータの見え方を比べられます。",
-  },
-  "statistics/graph-reading": {
-    title: "グラフの選び方と読み取り",
-    shortDescription: "目的に合うグラフ表現とその注意点を比較できます。",
-  },
-  "statistics/histogram": {
-    title: "データの分布",
-    shortDescription: "ヒストグラムや箱ひげ図で分布の特徴をつかめます。",
-  },
-  "statistics/missing-values": {
-    title: "欠損値とデータの扱い",
-    shortDescription: "外れ値や欠損値が集計結果に与える影響を確認できます。",
-  },
-  "statistics/projects": {
-    title: "横断分析課題",
-    shortDescription: "実データを題材に分析手順をひと通り試せます。",
-  },
-  "statistics/sampling": {
-    title: "標本調査と推定",
-    shortDescription: "標本の取り方と結果のばらつきを実験で確かめられます。",
-  },
-  "statistics/time-series": {
-    title: "時系列データの分析",
-    shortDescription: "推移や季節変動の読み取りを実データで試せます。",
-  },
+  "color-vision": { title: "色覚シミュレーター" },
+  "cpu-memory": { title: "CPUと記憶装置" },
+  "crypto-communication": { title: "暗号通信シミュレーター" },
+  "digital-audio": { title: "音のデジタル化" },
+  "digital-image": { title: "画像のデジタル化" },
+  flowchart: { title: "フローチャートをつくる" },
+  "image-compression": { title: "画像圧縮" },
+  "logic-circuit": { title: "論理回路をつくる" },
+  "os-work": { title: "OSの仕事" },
+  "packet-routing": { title: "パケット通信とルーティング" },
+  "radix-conversion": { title: "進数の変換" },
+  "relational-database": { title: "リレーショナルデータベース" },
+  "thinking-tools": { title: "思考ツール" },
+  statistics: { title: "統計・データ分析" },
+  "statistics/correlation": { title: "散布図と相関・回帰" },
+  "statistics/crosstab": { title: "クロス集計" },
+  "statistics/graph-reading": { title: "グラフの選び方と読み取り" },
+  "statistics/histogram": { title: "データの分布" },
+  "statistics/missing-values": { title: "欠損値とデータの扱い" },
+  "statistics/projects": { title: "横断分析課題" },
+  "statistics/sampling": { title: "標本調査と推定" },
+  "statistics/time-series": { title: "時系列データの分析" },
 });
 
 function defaultStorage() {
@@ -510,15 +444,12 @@ function toTermRecommendation(item) {
     target: item.slug || item.tag,
     tag: item.tag,
     url: item.url,
-    badge: "今回間違えた問題に関連",
-    title: `用語解説：${item.tag}`,
-    description: "ポイントをサッと確認して、そのまま解説に戻れます。",
-    buttonLabel: "用語を確認する",
+    label: `${item.tag}の解説を読む`,
   };
 }
 
 function toLabRecommendation(item) {
-  const meta = LAB_CATALOG[item.labId] || { title: item.labId, shortDescription: "動かしながら理解を深められます。" };
+  const meta = LAB_CATALOG[item.labId] || { title: item.labId };
   return {
     type: "lab",
     route: "route1",
@@ -528,14 +459,11 @@ function toLabRecommendation(item) {
     target: item.labId,
     labId: item.labId,
     url: item.url,
-    badge: "動かして理解を深める",
-    title: `Interactive Lab：${meta.title}`,
-    description: meta.shortDescription,
-    buttonLabel: "ラボを開いて試す",
+    label: `Interactive Lab「${meta.title}」を試す`,
   };
 }
 
-function toWrongReviewRecommendation(route, count) {
+function toWrongReviewRecommendation(route) {
   return {
     type: "wrong_review",
     route,
@@ -544,10 +472,7 @@ function toWrongReviewRecommendation(route, count) {
     cooldownType: "wrong_review",
     target: "wrong_review",
     url: null,
-    badge: route === "route1" ? "取りこぼしを整理" : "全問正解！次は弱点克服",
-    title: "間違えたままの問題（5題）",
-    description: `残っている${count}問から5題をピックアップして復習します。`,
-    buttonLabel: "5題にすぐ挑戦する",
+    label: "間違えたままの問題（5題）に挑戦する",
   };
 }
 
@@ -560,29 +485,20 @@ function toQuickTryRecommendation() {
     cooldownType: "quick_try",
     target: "quick_try",
     url: QUICK_TRY_URL,
-    badge: "知識は十分！実戦的な練習を",
-    title: "実戦演習（クイックトライ）",
-    description: "本番形式の小問を3〜5分で手軽に演習できます。",
-    buttonLabel: "すぐ演習を始める",
+    label: "実戦演習（クイックトライ）に挑戦する",
   };
 }
 
-function toProgrammingRecommendation(mode) {
-  const isFocus = mode === "q3_focus";
+function toProgrammingRecommendation() {
   return {
-    type: isFocus ? "programming_q3" : "programming_break",
+    type: "programming_course",
     route: "route2",
     transitionMode: "same_tab",
     cooldownKey: PROGRAMMING_COURSE_URL,
     cooldownType: "programming_course",
     target: "programming_shortest_course",
     url: PROGRAMMING_COURSE_URL,
-    badge: isFocus ? "第3問対策におすすめ" : "全問正解の箸休めに",
-    title: "プログラミング最短学習コース",
-    description: isFocus
-      ? "解説動画つきで共通テスト第3問の頻出パターンを最短で押さえられます。"
-      : "基礎から実践までを動画つきの短いコースで気軽に確認できます。",
-    buttonLabel: "コースを見てみる",
+    label: "プログラミング最短学習コースで学ぶ",
   };
 }
 
@@ -623,7 +539,7 @@ export function selectSummaryRecommendation({
     }
 
     if (wrongCount >= 5 && isAllowed("app:wrong_review", "wrong_review")) {
-      return toWrongReviewRecommendation("route1", wrongCount);
+      return toWrongReviewRecommendation("route1");
     }
     return null;
   }
@@ -634,11 +550,11 @@ export function selectSummaryRecommendation({
     return toQuickTryRecommendation();
   }
   if (wrongCount >= 5 && isAllowed("app:wrong_review", "wrong_review")) {
-    return toWrongReviewRecommendation("route2", wrongCount);
+    return toWrongReviewRecommendation("route2");
   }
   const q3Status = evaluateProgrammingQ3Status(storage);
   if (q3Status !== "exclude" && isAllowed(PROGRAMMING_COURSE_URL, "programming_course")) {
-    return toProgrammingRecommendation(q3Status);
+    return toProgrammingRecommendation();
   }
   return null;
 }

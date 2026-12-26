@@ -49,7 +49,7 @@ import {
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
-} from "./recommendations.js?v=2026122601";
+} from "./recommendations.js?v=2026122602";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -111,7 +111,7 @@ const retryButton = document.querySelector("#retryButton");
 const finishButton = document.querySelector("#finishButton");
 const summaryMiddleActions = document.querySelector("#summaryMiddleActions") || document.querySelector(".summary-middle-actions");
 const summaryRecommendation = document.querySelector("#summaryRecommendation");
-const summaryRecommendationCard = document.querySelector("#summaryRecommendationCard");
+const summaryRecommendationLabel = document.querySelector("#summaryRecommendationLabel");
 const summaryMiddleRetryButton = document.querySelector("#summaryMiddleRetryButton");
 const summaryMiddleFinishButton = document.querySelector("#summaryMiddleFinishButton");
 const summaryRetryButtons = [retryButton, summaryMiddleRetryButton];
@@ -1238,6 +1238,9 @@ finishButton.addEventListener("click", async () => {
 
 summaryMiddleRetryButton.addEventListener("click", () => retryButton.click());
 summaryMiddleFinishButton.addEventListener("click", () => finishButton.click());
+summaryRecommendation?.addEventListener("click", () => {
+  void handleSummaryRecommendationClick(state.summaryRecommendation, summaryRecommendation);
+});
 
 document.addEventListener("keydown", (event) => {
   if (questionView.hidden || resultPanel.hidden === false) {
@@ -2861,8 +2864,11 @@ function detachSummaryReader() {
 }
 
 function hideSummaryRecommendation() {
-  if (summaryRecommendation) summaryRecommendation.hidden = true;
-  if (summaryRecommendationCard) summaryRecommendationCard.replaceChildren();
+  if (summaryRecommendation) {
+    summaryRecommendation.hidden = true;
+    summaryRecommendation.disabled = false;
+  }
+  if (summaryRecommendationLabel) summaryRecommendationLabel.textContent = "";
   if (summaryMiddleActions) summaryMiddleActions.classList.remove("has-recommendation");
 }
 
@@ -2874,7 +2880,7 @@ function getSessionWrongQuestions() {
 }
 
 function renderSummaryRecommendation({ forceReselect = false } = {}) {
-  if (!summaryRecommendation || !summaryRecommendationCard) return;
+  if (!summaryRecommendation || !summaryRecommendationLabel) return;
   if (readerFrame || isReaderSession() || state.cumulativeTotal <= 0) {
     state.summaryRecommendation = null;
     hideSummaryRecommendation();
@@ -2940,34 +2946,8 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
 }
 
 function paintSummaryRecommendationCard(candidate) {
-  const body = document.createElement("div");
-  body.className = "summary-recommendation__body";
-
-  const badge = document.createElement("span");
-  badge.className = candidate.type === "programming_q3"
-    ? "summary-recommendation__badge summary-recommendation__badge--focus"
-    : "summary-recommendation__badge";
-  badge.textContent = candidate.badge;
-
-  const title = document.createElement("strong");
-  title.className = "summary-recommendation__title";
-  title.textContent = candidate.title;
-
-  const desc = document.createElement("p");
-  desc.className = "summary-recommendation__description";
-  desc.textContent = candidate.description;
-
-  body.append(badge, title, desc);
-
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "primary-button summary-recommendation__cta";
-  button.textContent = candidate.buttonLabel;
-  button.addEventListener("click", () => {
-    void handleSummaryRecommendationClick(candidate, button);
-  });
-
-  summaryRecommendationCard.replaceChildren(body, button);
+  summaryRecommendationLabel.textContent = candidate.label;
+  summaryRecommendation.disabled = false;
   summaryRecommendation.hidden = false;
   if (summaryMiddleActions) summaryMiddleActions.classList.add("has-recommendation");
 }
