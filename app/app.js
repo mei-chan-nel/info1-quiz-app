@@ -44,6 +44,12 @@ import {
   selectSimilarQuestionIds,
   writeSimilarReturnContext,
 } from "./similar-questions.js?v=2026121310";
+import {
+  loadRecommendationState,
+  recordRecommendationClick,
+  recordRecommendationImpression,
+  selectSummaryRecommendation,
+} from "./recommendations.js?v=2026122601";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -103,7 +109,9 @@ const summaryShareButton = document.querySelector("#summaryShareButton");
 const summaryRecordButton = document.querySelector("#summaryRecordButton");
 const retryButton = document.querySelector("#retryButton");
 const finishButton = document.querySelector("#finishButton");
-const summaryMiddleActions = document.querySelector(".summary-middle-actions");
+const summaryMiddleActions = document.querySelector("#summaryMiddleActions") || document.querySelector(".summary-middle-actions");
+const summaryRecommendation = document.querySelector("#summaryRecommendation");
+const summaryRecommendationCard = document.querySelector("#summaryRecommendationCard");
 const summaryMiddleRetryButton = document.querySelector("#summaryMiddleRetryButton");
 const summaryMiddleFinishButton = document.querySelector("#summaryMiddleFinishButton");
 const summaryRetryButtons = [retryButton, summaryMiddleRetryButton];
@@ -288,8 +296,15 @@ const state = {
   recordListScrollTop: 0,
   pendingNavigation: null,
   allowNavigation: false,
+  summaryRecommendation: null,
+  summaryRecommendationSessionId: -1,
+  summaryRecommendationUsedTermGuides: false,
+  summaryRecommendationImpressionRecorded: false,
+  summaryRecommendationExcludedKeys: new Set(),
 };
 
+let summaryReader = null;
+let summaryReaderLaunching = false;
 let lastQuestionDataRefreshAt = 0;
 let questionDataRefreshPromise = null;
 let questionDataRefreshPending = false;
@@ -1156,6 +1171,7 @@ nextButton.addEventListener("click", async () => {
 });
 
 retryButton.addEventListener("click", async () => {
+  detachSummaryReader();
   if (state.sessionMode === "reader") {
     completeSummaryExit();
     const ids = readerFrame.retryReaderQuestions(
@@ -1196,6 +1212,7 @@ retryButton.addEventListener("click", async () => {
 });
 
 finishButton.addEventListener("click", async () => {
+  detachSummaryReader();
   if (isReaderSession()) {
     void commitOutOfScopeReports();
     continueReading();
@@ -1238,6 +1255,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 function showStart() {
+  detachSummaryReader();
   resetSessionState();
   startView.hidden = false;
   if (state.questionDataStatus === "index") void loadQuestionData();
@@ -1425,6 +1443,7 @@ function beginSession(selectedQuestions, { sessionMode = "standard" } = {}) {
   if (!selectedQuestions.length) {
     return false;
   }
+  detachSummaryReader();
   state.recordPracticeMode = false;
   state.recordReviewMode = false;
   prepareTermGuides();
@@ -2204,6 +2223,7 @@ function renderSummary() {
   summaryTitle.textContent = `${total}問中 ${correct}問正解`;
   summaryRate.textContent = `${rate}%`;
   renderSummaryLifetime();
+  renderSummaryRecommendation();
 
   summaryList.replaceChildren(
     ...state.sessionQuestions.map((question, index) => {
@@ -2828,6 +2848,225 @@ function renderSummaryLifetime() {
   summaryLifetimeRate.textContent = `${summary.rate}%`;
 }
 
+function detachSummaryReader() {
+  if (!summaryReader) return;
+  const activeReader = summaryReader;
+  summaryReader = null;
+  summaryReaderLaunching = false;
+  try {
+    activeReader.dispose();
+  } catch {
+    // Ignore teardown failures during view switches.
+  }
+}
+
+function hideSummaryRecommendation() {
+  if (summaryRecommendation) summaryRecommendation.hidden = true;
+  if (summaryRecommendationCard) summaryRecommendationCard.replaceChildren();
+  if (summaryMiddleActions) summaryMiddleActions.classList.remove("has-recommendation");
+}
+
+function getSessionWrongQuestions() {
+  return state.sessionQuestions.filter((question, index) => {
+    const response = state.responses[index];
+    return response && response.selectedChoiceId !== null && !response.isCorrect;
+  });
+}
+
+function renderSummaryRecommendation({ forceReselect = false } = {}) {
+  if (!summaryRecommendation || !summaryRecommendationCard) return;
+  if (readerFrame || isReaderSession() || state.cumulativeTotal <= 0) {
+    state.summaryRecommendation = null;
+    hideSummaryRecommendation();
+    return;
+  }
+
+  const hasTermGuides = Object.keys(state.termGuides || {}).length > 0;
+  const isNewSession = state.summaryRecommendationSessionId !== state.sessionId;
+  const shouldHydrateGuides = !isNewSession
+    && !forceReselect
+    && !state.summaryRecommendationUsedTermGuides
+    && hasTermGuides;
+
+  if (!isNewSession && !forceReselect && !shouldHydrateGuides) {
+    if (state.summaryRecommendation) {
+      paintSummaryRecommendationCard(state.summaryRecommendation);
+    } else {
+      hideSummaryRecommendation();
+    }
+    return;
+  }
+
+  if (isNewSession) {
+    state.summaryRecommendationSessionId = state.sessionId;
+    state.summaryRecommendationExcludedKeys = new Set();
+    state.summaryRecommendationImpressionRecorded = false;
+  } else if (forceReselect) {
+    state.summaryRecommendationImpressionRecorded = false;
+  }
+
+  const recState = loadRecommendationState();
+  const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
+  const wrongQuestions = getSessionWrongQuestions();
+  const nextCandidate = selectSummaryRecommendation({
+    wrongQuestions,
+    termGuides: state.termGuides || {},
+    learningSummary,
+    wrongQuestionIds: learningSummary.wrongQuestionIds,
+    excludeKeys: state.summaryRecommendationExcludedKeys,
+    recState,
+  });
+
+  state.summaryRecommendation = nextCandidate;
+  state.summaryRecommendationUsedTermGuides = hasTermGuides;
+
+  if (!nextCandidate) {
+    hideSummaryRecommendation();
+    return;
+  }
+
+  paintSummaryRecommendationCard(nextCandidate);
+
+  if (!state.summaryRecommendationImpressionRecorded) {
+    recordRecommendationImpression(undefined, recState, nextCandidate);
+    trackAnalyticsEvent("recommendation_impression", {
+      recommendation_type: nextCandidate.type,
+      recommendation_route: nextCandidate.route,
+      transition_mode: nextCandidate.transitionMode,
+      recommendation_target: nextCandidate.target,
+    });
+    state.summaryRecommendationImpressionRecorded = true;
+  }
+}
+
+function paintSummaryRecommendationCard(candidate) {
+  const body = document.createElement("div");
+  body.className = "summary-recommendation__body";
+
+  const badge = document.createElement("span");
+  badge.className = candidate.type === "programming_q3"
+    ? "summary-recommendation__badge summary-recommendation__badge--focus"
+    : "summary-recommendation__badge";
+  badge.textContent = candidate.badge;
+
+  const title = document.createElement("strong");
+  title.className = "summary-recommendation__title";
+  title.textContent = candidate.title;
+
+  const desc = document.createElement("p");
+  desc.className = "summary-recommendation__description";
+  desc.textContent = candidate.description;
+
+  body.append(badge, title, desc);
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "primary-button summary-recommendation__cta";
+  button.textContent = candidate.buttonLabel;
+  button.addEventListener("click", () => {
+    void handleSummaryRecommendationClick(candidate, button);
+  });
+
+  summaryRecommendationCard.replaceChildren(body, button);
+  summaryRecommendation.hidden = false;
+  if (summaryMiddleActions) summaryMiddleActions.classList.add("has-recommendation");
+}
+
+function startRecommendedWrongSession() {
+  detachSummaryReader();
+  const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
+  const wrongIds = new Set(learningSummary.wrongQuestionIds.map(String));
+  const wrongPool = state.allQuestions.filter((question) => wrongIds.has(String(question.id)));
+  if (!wrongPool.length) {
+    showStart();
+    return;
+  }
+  const selectedQuestions = pickRandomSet(wrongPool, Math.min(5, wrongPool.length));
+  completeSummaryExit();
+  beginSession(selectedQuestions, { sessionMode: "standard" });
+}
+
+async function openRecommendationInReader(candidate) {
+  if (summaryReaderLaunching) return;
+  summaryReaderLaunching = true;
+  try {
+    if (!summaryReader) {
+      const readerModule = await import("../../assets/atlas-reader.js?v=2026122601");
+      const total = state.cumulativeTotal;
+      const correct = state.cumulativeCorrect;
+      summaryReader = await readerModule.startAppSummaryReader({
+        element: summaryView,
+        title: document.title,
+        subtitle: `${total}問中 ${correct}問正解`,
+        excerpt: "元の結果画面に戻り、次のおすすめを表示します",
+        termGuides: state.termGuides,
+        onReturnToOrigin: () => {
+          renderSummaryRecommendation({ forceReselect: true });
+        },
+      });
+    }
+    if (!summaryReader) {
+      state.allowNavigation = true;
+      window.location.assign(candidate.url);
+      return;
+    }
+    const targetCandidate = candidate.type === "term"
+      ? summaryReader.resolveTermCandidate(candidate.tag)
+      : summaryReader.resolveLabCandidate(candidate.labId);
+    if (!targetCandidate) {
+      state.allowNavigation = true;
+      window.location.assign(candidate.url);
+      return;
+    }
+    const opened = await summaryReader.openTarget(targetCandidate);
+    if (!opened) {
+      state.allowNavigation = true;
+      window.location.assign(candidate.url);
+    }
+  } catch (error) {
+    console.warn("無限スクロールを開けなかったため通常遷移へ切り替えます。", error);
+    detachSummaryReader();
+    state.allowNavigation = true;
+    window.location.assign(candidate.url);
+  } finally {
+    summaryReaderLaunching = false;
+  }
+}
+
+async function handleSummaryRecommendationClick(candidate, button) {
+  if (!candidate || button?.disabled) return;
+  const recState = loadRecommendationState();
+  recordRecommendationClick(undefined, recState, candidate);
+  if (candidate.cooldownKey) {
+    state.summaryRecommendationExcludedKeys.add(candidate.cooldownKey);
+  }
+  trackAnalyticsEvent("recommendation_click", {
+    recommendation_type: candidate.type,
+    recommendation_route: candidate.route,
+    transition_mode: candidate.transitionMode,
+    recommendation_target: candidate.target,
+  });
+
+  if (candidate.transitionMode === "in_app") {
+    startRecommendedWrongSession();
+    return;
+  }
+  if (candidate.transitionMode === "same_tab") {
+    detachSummaryReader();
+    state.allowNavigation = true;
+    window.location.assign(candidate.url);
+    return;
+  }
+  if (candidate.transitionMode === "infinite_scroll") {
+    if (button) button.disabled = true;
+    try {
+      await openRecommendationInReader(candidate);
+    } finally {
+      if (button?.isConnected) button.disabled = false;
+    }
+  }
+}
+
 function renderQuestionCheckButton(questionId) {
   const checked = learningRecord.isChecked(questionId);
   return `
@@ -2893,6 +3132,7 @@ async function interruptSession() {
 }
 
 function openLearningRecord(returnView, entryPoint) {
+  detachSummaryReader();
   trackAnalyticsEvent("learning_record_view", {
     entry_point: entryPoint,
   });

@@ -80,15 +80,17 @@ test("all required custom event names are implemented", () => {
     "question_bookmark",
     "result_share_click",
     "similar_button_click",
+    "recommendation_impression",
+    "recommendation_click",
   ]) {
     assert.match(appSource, new RegExp(`trackAnalyticsEvent\\("${eventName}"`));
   }
 });
 
-test("all 15 GA4 custom definitions are documented as event-scoped dimensions", () => {
+test("all 19 GA4 custom definitions are documented as event-scoped dimensions", () => {
   assert.match(
     documentationSource,
-    /15個をイベントスコープのカスタムディメンションとして登録する/,
+    /19個をイベントスコープのカスタムディメンションとして登録する/,
   );
   assert.doesNotMatch(documentationSource, /次のカスタム指標を登録する/);
   for (const parameterName of [
@@ -107,6 +109,10 @@ test("all 15 GA4 custom definitions are documented as event-scoped dimensions", 
     "question_position",
     "source_screen",
     "source_question_id",
+    "recommendation_type",
+    "recommendation_route",
+    "transition_mode",
+    "recommendation_target",
   ]) {
     assert.match(documentationSource, new RegExp(`\\b${parameterName}\\b`));
   }

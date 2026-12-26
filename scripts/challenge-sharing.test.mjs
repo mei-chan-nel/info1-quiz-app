@@ -313,12 +313,14 @@ test("shared links cannot retry and standard sessions retain their retry flow", 
   let summaryExitCount = 0;
   let standardStartCount = 0;
   let showStartCount = 0;
+  let detachCount = 0;
   new Function(
     "retryButton",
     "state",
     "completeSummaryExit",
     "startSession",
     "showStart",
+    "detachSummaryReader",
     handlerMatch[0],
   )(
     retryButton,
@@ -333,14 +335,19 @@ test("shared links cannot retry and standard sessions retain their retry flow", 
     () => {
       showStartCount += 1;
     },
+    () => {
+      detachCount += 1;
+    },
   );
 
   await retryHandler();
+  assert.equal(detachCount, 1);
   assert.equal(summaryExitCount, 0, "challenge mode must not retry");
   assert.equal(standardStartCount, 0, "challenge mode must not start random questions");
 
   state.sessionMode = "standard";
   await retryHandler();
+  assert.equal(detachCount, 2);
   assert.equal(summaryExitCount, 1);
   assert.equal(standardStartCount, 1);
   assert.equal(showStartCount, 0);

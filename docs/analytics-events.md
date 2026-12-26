@@ -16,6 +16,8 @@ GA4のキーイベントとして設定するのは `quiz_answer` だけであ�
 | `question_bookmark` | 問題の保存状態を変更したとき | `bookmark_action`, `surface` |
 | `result_share_click` | 結果をXへ投稿するボタンを押したとき | `share_target` |
 | `similar_button_click` | 類題ボタンのクリックを受け付け、二重押下防止状態へ移行した直後 | `source_screen`, `source_question_id` |
+| `recommendation_impression` | 結果画面で「あなたへのおすすめ」カードを表示したとき | `recommendation_type`, `recommendation_route`, `transition_mode`, `recommendation_target` |
+| `recommendation_click` | 結果画面の「あなたへのおすすめ」ボタンをクリックしたとき | `recommendation_type`, `recommendation_route`, `transition_mode`, `recommendation_target` |
 
 `session_target` と `question_position` 以外は、仕様で定めた固定的で低カーディナリティな値だけを送る。
 
@@ -30,8 +32,8 @@ ChatGPTのプロンプトと完全なURL、Xの投稿文と完全な投稿URLも
 次の作業はGA4管理画面で手動実施する。
 
 1. `quiz_answer` をキーイベントに設定する。
-2. 次の15個をイベントスコープのカスタムディメンションとして登録する。
-   `learning_context`, `question_field`, `answer_mode`, `calc_mode`, `help_type`, `surface`, `entry_point`, `list_type`, `review_mode`, `bookmark_action`, `share_target`, `session_target`, `question_position`, `source_screen`, `source_question_id`
+2. 次の19個をイベントスコープのカスタムディメンションとして登録する。
+   `learning_context`, `question_field`, `answer_mode`, `calc_mode`, `help_type`, `surface`, `entry_point`, `list_type`, `review_mode`, `bookmark_action`, `share_target`, `session_target`, `question_position`, `source_screen`, `source_question_id`, `recommendation_type`, `recommendation_route`, `transition_mode`, `recommendation_target`
 3. DebugViewまたはリアルタイムレポートで、イベント名と各パラメータが意図どおり届くことを確認する。
 
 `session_target` と `question_position` のイベントパラメータ値は数値だが、設定区分と到達位置の分類に使うため、カスタム指標ではなくイベントスコープのカスタムディメンションとして扱う。全回答数は `quiz_answer` のイベント数で集計する。
