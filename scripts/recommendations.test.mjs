@@ -144,7 +144,7 @@ test("route 1 falls back to wrong_review when term and lab candidates are unavai
     storage,
   });
   assert.equal(rec.type, "wrong_review");
-  assert.equal(rec.label, "間違えたままの問題（5題）に挑戦する");
+  assert.equal(rec.label, "間違えたままの問題に挑戦する");
   assert.equal(rec.transitionMode, "in_app");
 
   const none = selectSummaryRecommendation({
@@ -177,7 +177,7 @@ test("route 2 checks quick_try (>=50 correct and >=70%), wrong_review (>=5), the
     storage,
   });
   assert.equal(notEnoughCorrect.type, "wrong_review");
-  assert.equal(notEnoughCorrect.label, "間違えたままの問題（5題）に挑戦する");
+  assert.equal(notEnoughCorrect.label, "間違えたままの問題に挑戦する");
 
   const courseFocus = selectSummaryRecommendation({
     wrongQuestions: [],

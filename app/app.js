@@ -49,7 +49,7 @@ import {
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
-} from "./recommendations.js?v=2026122602";
+} from "./recommendations.js?v=2026122603";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -305,6 +305,8 @@ const state = {
 
 let summaryReader = null;
 let summaryReaderLaunching = false;
+let summaryReaderModulePromise = null;
+const prefetchedRecommendationUrls = new Set();
 let lastQuestionDataRefreshAt = 0;
 let questionDataRefreshPromise = null;
 let questionDataRefreshPending = false;
@@ -2945,11 +2947,65 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
   }
 }
 
+function loadSummaryReaderModule() {
+  if (!summaryReaderModulePromise) {
+    summaryReaderModulePromise = import("../../assets/atlas-reader.js?v=2026122602").catch((error) => {
+      summaryReaderModulePromise = null;
+      throw error;
+    });
+  }
+  return summaryReaderModulePromise;
+}
+
+function prefetchDocumentLink(href) {
+  if (navigator.connection?.saveData || !href) return;
+  let url;
+  try {
+    url = new URL(href, window.location.origin);
+  } catch {
+    return;
+  }
+  if (url.origin !== window.location.origin) return;
+  const key = url.pathname + url.search;
+  if (prefetchedRecommendationUrls.has(key)) return;
+  prefetchedRecommendationUrls.add(key);
+  const link = document.createElement("link");
+  link.rel = "prefetch";
+  link.href = url.origin + key;
+  link.addEventListener("load", () => link.remove(), { once: true });
+  link.addEventListener("error", () => {
+    link.remove();
+    prefetchedRecommendationUrls.delete(key);
+  }, { once: true });
+  document.head.append(link);
+}
+
+function prewarmSummaryRecommendation(candidate) {
+  if (!candidate || navigator.connection?.saveData) return;
+  if (candidate.transitionMode === "infinite_scroll" && candidate.url) {
+    const targetUrl = new URL(candidate.url, window.location.origin).href;
+    void loadSummaryReaderModule()
+      .then((readerModule) => {
+        readerModule?.prewarmAppSummaryReader?.({ kind: candidate.type, url: targetUrl });
+      })
+      .catch(() => {});
+    return;
+  }
+  if (candidate.transitionMode === "same_tab" && candidate.url) {
+    const path = new URL(candidate.url, window.location.origin).pathname;
+    prefetchDocumentLink(path);
+    if (candidate.type === "quick_try") {
+      prefetchDocumentLink("/mock-exams/quick-try/index.json");
+    }
+  }
+}
+
 function paintSummaryRecommendationCard(candidate) {
   summaryRecommendationLabel.textContent = candidate.label;
   summaryRecommendation.disabled = false;
   summaryRecommendation.hidden = false;
   if (summaryMiddleActions) summaryMiddleActions.classList.add("has-recommendation");
+  prewarmSummaryRecommendation(candidate);
 }
 
 function startRecommendedWrongSession() {
@@ -2971,7 +3027,7 @@ async function openRecommendationInReader(candidate) {
   summaryReaderLaunching = true;
   try {
     if (!summaryReader) {
-      const readerModule = await import("../../assets/atlas-reader.js?v=2026122601");
+      const readerModule = await loadSummaryReaderModule();
       const total = state.cumulativeTotal;
       const correct = state.cumulativeCorrect;
       summaryReader = await readerModule.startAppSummaryReader({

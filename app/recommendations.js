@@ -472,7 +472,7 @@ function toWrongReviewRecommendation(route) {
     cooldownType: "wrong_review",
     target: "wrong_review",
     url: null,
-    label: "間違えたままの問題（5題）に挑戦する",
+    label: "間違えたままの問題に挑戦する",
   };
 }
 
