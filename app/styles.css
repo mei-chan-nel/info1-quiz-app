@@ -1050,13 +1050,13 @@ h1 {
   border-color: #b7c8d6;
 }
 
-.summary-recommendation {
-  padding: 6px 16px;
+.summary-middle-actions .summary-recommendation {
+  padding: 8px 16px;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 2px;
   text-align: center;
   line-height: 1.3;
 }
