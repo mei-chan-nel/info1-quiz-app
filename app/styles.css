@@ -1027,7 +1027,12 @@ h1 {
 }
 
 .summary-middle-actions {
+  margin-top: 14px;
   margin-bottom: 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--atlas-radius, 8px);
+  background: #f2f6fa;
 }
 
 .summary-middle-actions.has-recommendation {
