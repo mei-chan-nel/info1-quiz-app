@@ -58,7 +58,7 @@ test("the detail similar button follows ChatGPT and starts hidden", () => {
 
 test("all similar buttons use the shared start-action color and a neutral disabled state", () => {
   assert.match(appSource, /summary-similar-button similar-action-button/);
-  assert.match(cssSource, /\.start-button, #retryButton, #summaryMiddleRetryButton, \.similar-action-button\):not\(:disabled\) \{[^}]*background: var\(--atlas-action,/);
+  assert.match(cssSource, /\.start-button, #retryButton, \.similar-action-button\):not\(:disabled\) \{[^}]*background: var\(--atlas-action,/);
   assert.match(cssSource, /\.similar-action-button:disabled[\s\S]*?background: var\(--surface-strong\)/);
 });
 

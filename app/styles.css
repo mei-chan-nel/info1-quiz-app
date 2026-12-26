@@ -1035,41 +1035,18 @@ h1 {
   flex-wrap: wrap;
 }
 
-.summary-middle-actions .primary-button {
-  box-shadow: 0 2px 0 rgba(13, 34, 51, 0.2);
-  transition: background-color 0.15s ease, transform 0.1s ease, box-shadow 0.1s ease;
-}
-
-.summary-middle-actions .primary-button:active:not(:disabled) {
-  transform: translateY(1px);
-  box-shadow: none;
-}
-
 .summary-middle-actions .secondary-button {
-  border-color: #bdcdd9;
-  box-shadow: 0 1px 0 rgba(24, 57, 75, 0.08);
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.1s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .summary-middle-actions .secondary-button:hover:not(:disabled),
 .summary-middle-actions .secondary-button:focus-visible {
   background: #f5f8fb;
-  border-color: #97afc0;
-}
-
-.summary-middle-actions .secondary-button:active:not(:disabled) {
-  transform: translateY(1px);
-  box-shadow: none;
+  border-color: #b7c8d6;
 }
 
 .summary-recommendation {
-  min-height: 44px;
   padding: 6px 16px;
-  border: 1.5px solid var(--atlas-action, #234c71);
-  border-radius: var(--atlas-radius, 8px);
-  background: linear-gradient(180deg, #ffffff 0%, #eef4fa 100%);
-  color: var(--atlas-ink, #18394b);
-  box-shadow: 0 2px 0 rgba(24, 57, 75, 0.14);
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -1077,39 +1054,24 @@ h1 {
   gap: 1px;
   text-align: center;
   line-height: 1.3;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.1s ease;
-}
-
-.summary-recommendation:hover:not(:disabled),
-.summary-recommendation:focus-visible {
-  background: #e3eef8;
-  border-color: var(--atlas-ink, #18394b);
-  box-shadow: 0 2px 4px rgba(24, 57, 75, 0.18);
-}
-
-.summary-recommendation:active:not(:disabled) {
-  transform: translateY(1px);
-  box-shadow: none;
 }
 
 .summary-recommendation:disabled {
   opacity: 0.65;
   cursor: default;
-  box-shadow: none;
 }
 
 .summary-recommendation__eyebrow {
   font-size: 0.72rem;
   font-weight: 700;
-  color: var(--atlas-action, #234c71);
+  color: var(--muted);
   letter-spacing: 0.03em;
 }
 
 .summary-recommendation__label {
   font-size: 0.92rem;
   font-weight: 800;
-  color: var(--atlas-ink, #18394b);
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
@@ -1271,12 +1233,12 @@ h1 {
 }
 
 /* Start and repeat actions use the same green across quiz and review screens. */
-:is(.start-button, #retryButton, #summaryMiddleRetryButton, .similar-action-button):not(:disabled) {
+:is(.start-button, #retryButton, .similar-action-button):not(:disabled) {
   color: white;
   border-color: var(--atlas-action, #234c71);
   background: var(--atlas-action, #234c71);
 }
-:is(.start-button, #retryButton, #summaryMiddleRetryButton, .similar-action-button):not(:disabled):is(:hover, :active) {
+:is(.start-button, #retryButton, .similar-action-button):not(:disabled):is(:hover, :active) {
   background: var(--atlas-action-hover, #18394b);
 }
 .similar-action-button:disabled {
