@@ -7,6 +7,7 @@ export const COOLDOWN_URL_DISPLAY = 3;
 export const COOLDOWN_URL_CLICK = 5;
 export const COOLDOWN_TYPE_DISPLAY = 2;
 export const MAX_CONSECUTIVE_TERMS = 2;
+export const WEAKNESS_MIN_EVER_WRONG_COUNT = 5;
 
 export const QUICK_TRY_URL = "/mock-exams/#quick-try";
 export const PROGRAMMING_COURSE_URL = "/archive/programming-shortest-course.html";
@@ -476,6 +477,19 @@ function toWrongReviewRecommendation(route) {
   };
 }
 
+function toWeaknessFocusRecommendation() {
+  return {
+    type: "weakness_focus",
+    route: "route2",
+    transitionMode: "in_app",
+    cooldownKey: "app:weakness_focus",
+    cooldownType: "weakness_focus",
+    target: "weakness_focus",
+    url: null,
+    label: "苦手重点の問題に挑戦する",
+  };
+}
+
 function toQuickTryRecommendation() {
   return {
     type: "quick_try",
@@ -507,6 +521,7 @@ export function selectSummaryRecommendation({
   termGuides = {},
   learningSummary = null,
   wrongQuestionIds = [],
+  everWrongQuestionIds = [],
   storage = defaultStorage(),
   excludeKeys = new Set(),
   recState = null,
@@ -515,6 +530,11 @@ export function selectSummaryRecommendation({
   const nextTurn = (currentState.turn || 0) + 1;
   const excluded = excludeKeys instanceof Set ? excludeKeys : new Set(excludeKeys || []);
   const wrongCount = Array.isArray(wrongQuestionIds) ? wrongQuestionIds.length : 0;
+  const everWrongCount = new Set(
+    (Array.isArray(everWrongQuestionIds) ? everWrongQuestionIds : [])
+      .map((id) => String(id || "").trim())
+      .filter(Boolean),
+  ).size;
 
   const isAllowed = (key, cooldownType = null) => (
     !excluded.has(key)
@@ -551,6 +571,13 @@ export function selectSummaryRecommendation({
   }
   if (wrongCount >= 5 && isAllowed("app:wrong_review", "wrong_review")) {
     return toWrongReviewRecommendation("route2");
+  }
+  if (
+    wrongCount < 5
+    && everWrongCount >= WEAKNESS_MIN_EVER_WRONG_COUNT
+    && isAllowed("app:weakness_focus", "weakness_focus")
+  ) {
+    return toWeaknessFocusRecommendation();
   }
   const q3Status = evaluateProgrammingQ3Status(storage);
   if (q3Status !== "exclude" && isAllowed(PROGRAMMING_COURSE_URL, "programming_course")) {

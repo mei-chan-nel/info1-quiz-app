@@ -49,7 +49,7 @@ import {
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
-} from "./recommendations.js?v=2026122603";
+} from "./recommendations.js?v=2026122801";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -2921,6 +2921,7 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
     termGuides: state.termGuides || {},
     learningSummary,
     wrongQuestionIds: learningSummary.wrongQuestionIds,
+    everWrongQuestionIds: learningRecord.getEverWrongQuestionIds(),
     excludeKeys: state.summaryRecommendationExcludedKeys,
     recState,
   });
@@ -3022,6 +3023,52 @@ function startRecommendedWrongSession() {
   beginSession(selectedQuestions, { sessionMode: "standard" });
 }
 
+async function startRecommendedWeaknessSession(button = null) {
+  if (state.sessionStarting) return false;
+  state.sessionStarting = true;
+  const sessionId = state.sessionId;
+  if (button) button.disabled = true;
+  try {
+    const similarData = await loadSimilarQuestions();
+    state.weaknessCountError = false;
+    if (sessionId !== state.sessionId || summaryView.hidden) return false;
+    const weaknessWeights = buildWeaknessWeights({
+      questionIds: state.allQuestions.map((question) => question.id),
+      everWrongQuestionIds: learningRecord.getEverWrongQuestionIds(),
+      getRecord: (id) => learningRecord.getQuestion(id),
+      similarData,
+    }).weights;
+    const weaknessPool = state.allQuestions.filter(
+      (question) => (weaknessWeights.get(String(question.id)) || 0) > 0,
+    );
+    if (!weaknessPool.length) {
+      detachSummaryReader();
+      showStart();
+      return false;
+    }
+    const selectedQuestions = selectWeaknessQuestionSet({
+      questions: weaknessPool,
+      count: Math.min(5, weaknessPool.length),
+      weights: weaknessWeights,
+    });
+    if (!selectedQuestions.length) {
+      detachSummaryReader();
+      showStart();
+      return false;
+    }
+    detachSummaryReader();
+    completeSummaryExit();
+    return beginSession(selectedQuestions, { sessionMode: "standard" });
+  } catch (error) {
+    console.error("苦手重点の準備に失敗しました。", error);
+    showSimilarMessage("苦手重点を準備できませんでした。\n通信状況を確認して、もう一度お試しください。");
+    return false;
+  } finally {
+    state.sessionStarting = false;
+    if (button?.isConnected) button.disabled = false;
+  }
+}
+
 async function openRecommendationInReader(candidate) {
   if (summaryReaderLaunching) return;
   summaryReaderLaunching = true;
@@ -3070,7 +3117,7 @@ async function openRecommendationInReader(candidate) {
 }
 
 async function handleSummaryRecommendationClick(candidate, button) {
-  if (!candidate || button?.disabled) return;
+  if (!candidate || button?.disabled || state.sessionStarting) return;
   const recState = loadRecommendationState();
   recordRecommendationClick(undefined, recState, candidate);
   if (candidate.cooldownKey) {
@@ -3084,6 +3131,10 @@ async function handleSummaryRecommendationClick(candidate, button) {
   });
 
   if (candidate.transitionMode === "in_app") {
+    if (candidate.type === "weakness_focus") {
+      await startRecommendedWeaknessSession(button);
+      return;
+    }
     startRecommendedWrongSession();
     return;
   }

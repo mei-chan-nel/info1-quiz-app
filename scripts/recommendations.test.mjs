@@ -11,12 +11,18 @@ import {
   RECOMMENDATION_STORAGE_KEY,
   TERM_SLUG_TO_LAB,
   TERM_STORAGE_KEY,
+  WEAKNESS_MIN_EVER_WRONG_COUNT,
   evaluateProgrammingQ3Status,
   loadRecommendationState,
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
 } from "../app/recommendations.js";
+import {
+  WEAKNESS_SELECTION_CONFIG,
+  buildWeaknessWeights,
+  selectWeaknessQuestionSet,
+} from "../app/weakness-selection.js";
 
 function createMemoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]));
@@ -346,3 +352,280 @@ test("cooldown enforces 3-turn URL display gap, 5-turn URL click gap, and 2-turn
     null,
   );
 });
+
+test("WEAKNESS_MIN_EVER_WRONG_COUNT matches weakness-selection UNLOCK_COUNT", () => {
+  assert.equal(WEAKNESS_MIN_EVER_WRONG_COUNT, WEAKNESS_SELECTION_CONFIG.UNLOCK_COUNT);
+});
+
+test("route 2 selects weakness_focus only when all session answers are correct, <5 wrong remain, and >=5 distinct ever-wrong exist", () => {
+  const storage = createMemoryStorage();
+  const baseSummary = { attempts: 20, correct: 15, rate: 75 };
+
+  // 0 wrong remaining, 5 distinct ever-wrong => weakness_focus
+  const recZero = selectSummaryRecommendation({
+    wrongQuestions: [],
+    learningSummary: baseSummary,
+    wrongQuestionIds: [],
+    everWrongQuestionIds: ["q1", "q2", "q3", "q4", "q5"],
+    storage,
+  });
+  assert.deepEqual(recZero, {
+    type: "weakness_focus",
+    route: "route2",
+    transitionMode: "in_app",
+    cooldownKey: "app:weakness_focus",
+    cooldownType: "weakness_focus",
+    target: "weakness_focus",
+    url: null,
+    label: "苦手重点の問題に挑戦する",
+  });
+
+  // 4 wrong remaining (below wrong_review threshold), 5 distinct ever-wrong => weakness_focus
+  const recFour = selectSummaryRecommendation({
+    wrongQuestions: [],
+    learningSummary: baseSummary,
+    wrongQuestionIds: ["q1", "q2", "q3", "q4"],
+    everWrongQuestionIds: ["q1", "q2", "q3", "q4", "q5"],
+    storage,
+  });
+  assert.equal(recFour.type, "weakness_focus");
+
+  // <5 distinct ever-wrong (including duplicates) => falls through to programming_course
+  const recDupes = selectSummaryRecommendation({
+    wrongQuestions: [],
+    learningSummary: baseSummary,
+    wrongQuestionIds: [],
+    everWrongQuestionIds: ["a", "a", "a", "a", "a"],
+    storage,
+  });
+  assert.equal(recDupes.type, "programming_course");
+
+  const recFourEverWrong = selectSummaryRecommendation({
+    wrongQuestions: [],
+    learningSummary: baseSummary,
+    wrongQuestionIds: [],
+    everWrongQuestionIds: ["q1", "q2", "q3", "q4"],
+    storage,
+  });
+  assert.equal(recFourEverWrong.type, "programming_course");
+
+  // >=5 wrong remaining even when wrong_review is cooling down => must NOT select weakness_focus
+  const coolingWrongReview = {
+    v: 1,
+    turn: 1,
+    consecutiveTermCount: 0,
+    urlShown: { "app:wrong_review": 1 },
+    urlClicked: {},
+    typeShown: { wrong_review: 1 },
+  };
+  const recBlockedByWrongCount = selectSummaryRecommendation({
+    wrongQuestions: [],
+    learningSummary: baseSummary,
+    wrongQuestionIds: ["q1", "q2", "q3", "q4", "q5"],
+    everWrongQuestionIds: ["q1", "q2", "q3", "q4", "q5", "q6"],
+    storage,
+    recState: coolingWrongReview,
+  });
+  assert.equal(recBlockedByWrongCount.type, "programming_course");
+
+  // Route 1 (any wrong answer in current session) must NEVER select weakness_focus
+  const route1 = selectSummaryRecommendation({
+    wrongQuestions: [{ id: "q1", tags: ["未公開タグ"] }],
+    termGuides: SAMPLE_GUIDES,
+    learningSummary: baseSummary,
+    wrongQuestionIds: ["q1"],
+    everWrongQuestionIds: ["q1", "q2", "q3", "q4", "q5"],
+    storage,
+  });
+  assert.equal(route1, null);
+});
+
+test("route 2 rotates quick_try -> weakness_focus -> programming_course and enforces click/exclude cooldowns", () => {
+  const storage = createMemoryStorage();
+  const learningSummary = { attempts: 80, correct: 60, rate: 75 };
+  const everWrongQuestionIds = ["q1", "q2", "q3", "q4", "q5"];
+
+  const first = selectSummaryRecommendation({
+    wrongQuestions: [],
+    learningSummary,
+    wrongQuestionIds: [],
+    everWrongQuestionIds,
+    storage,
+  });
+  assert.equal(first.type, "quick_try");
+
+  let state = recordRecommendationImpression(storage, loadRecommendationState(storage), first); // turn 1
+  const second = selectSummaryRecommendation({
+    wrongQuestions: [],
+    learningSummary,
+    wrongQuestionIds: [],
+    everWrongQuestionIds,
+    storage,
+    recState: state,
+  });
+  assert.equal(second.type, "weakness_focus");
+
+  state = recordRecommendationImpression(storage, state, second); // turn 2
+  const third = selectSummaryRecommendation({
+    wrongQuestions: [],
+    learningSummary,
+    wrongQuestionIds: [],
+    everWrongQuestionIds,
+    storage,
+    recState: state,
+  });
+  assert.equal(third.type, "programming_course");
+
+  // Click cooldown (5 turns) blocks weakness_focus on turns 2..6 and allows on turn 7
+  let clickState = {
+    v: 1,
+    turn: 1,
+    consecutiveTermCount: 0,
+    urlShown: { "app:weakness_focus": 1 },
+    urlClicked: {},
+    typeShown: { weakness_focus: 1 },
+  };
+  clickState = recordRecommendationClick(storage, clickState, { cooldownKey: "app:weakness_focus" });
+  const lowSummary = { attempts: 20, correct: 15, rate: 75 };
+  for (const turn of [1, 2, 3, 4, 5]) {
+    clickState.turn = turn;
+    assert.equal(
+      selectSummaryRecommendation({
+        wrongQuestions: [],
+        learningSummary: lowSummary,
+        wrongQuestionIds: [],
+        everWrongQuestionIds,
+        storage,
+        recState: clickState,
+      }).type,
+      "programming_course",
+    );
+  }
+  clickState.turn = 6; // nextTurn = 7 -> 7 - 1 = 6 > 5 => allowed
+  assert.equal(
+    selectSummaryRecommendation({
+      wrongQuestions: [],
+      learningSummary: lowSummary,
+      wrongQuestionIds: [],
+      everWrongQuestionIds,
+      storage,
+      recState: clickState,
+    }).type,
+    "weakness_focus",
+  );
+
+  // ExcludeKeys swaps away from weakness_focus cleanly
+  assert.equal(
+    selectSummaryRecommendation({
+      wrongQuestions: [],
+      learningSummary: lowSummary,
+      wrongQuestionIds: [],
+      everWrongQuestionIds,
+      storage,
+      excludeKeys: new Set(["app:weakness_focus"]),
+    }).type,
+    "programming_course",
+  );
+});
+
+test("startRecommendedWeaknessSession guards concurrency, aborts when leaving summary, retries on failure, and starts a 5-question session", async () => {
+  const appSource = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  const match = appSource.match(/async function startRecommendedWeaknessSession\([\s\S]*?(?=\nasync function openRecommendationInReader\()/);
+  assert.ok(match, "startRecommendedWeaknessSession should exist");
+
+  const allQuestions = ["q1", "q2", "q3", "q4", "q5", "q6"].map((id) => ({ id }));
+  const similarData = {
+    q1: { top5: ["q2", "q3", "q4", "q5", "q6"] },
+    q2: { top5: ["q1", "q3", "q4", "q5", "q6"] },
+    q3: { top5: ["q1", "q2", "q4", "q5", "q6"] },
+    q4: { top5: ["q1", "q2", "q3", "q5", "q6"] },
+    q5: { top5: ["q1", "q2", "q3", "q4", "q6"] },
+    q6: { top5: ["q1", "q2", "q3", "q4", "q5"] },
+  };
+  const learningRecord = {
+    getEverWrongQuestionIds: () => ["q1", "q2", "q3", "q4", "q5"],
+    getQuestion: (id) => (["q1", "q2", "q3", "q4", "q5"].includes(id)
+      ? { attempts: 2, correct: 1, lastCorrect: true }
+      : { attempts: 0, correct: 0, lastCorrect: null }),
+  };
+
+  let resolveLoad;
+  let loadCount = 0;
+  let detached = 0;
+  let exited = 0;
+  let began = [];
+  let messages = 0;
+  const state = { sessionStarting: false, sessionId: 1, allQuestions, weaknessCountError: true };
+  const summaryView = { hidden: false };
+  const button = { disabled: false, isConnected: true };
+
+  const startFn = new Function(
+    "state",
+    "summaryView",
+    "loadSimilarQuestions",
+    "buildWeaknessWeights",
+    "learningRecord",
+    "selectWeaknessQuestionSet",
+    "detachSummaryReader",
+    "completeSummaryExit",
+    "beginSession",
+    "showStart",
+    "showSimilarMessage",
+    "console",
+    `${match[0]}\nreturn startRecommendedWeaknessSession;`,
+  )(
+    state,
+    summaryView,
+    () => {
+      loadCount += 1;
+      return new Promise((resolve, reject) => {
+        resolveLoad = { resolve, reject };
+      });
+    },
+    buildWeaknessWeights,
+    learningRecord,
+    selectWeaknessQuestionSet,
+    () => { detached += 1; },
+    () => { exited += 1; },
+    (selected, opts) => { began.push({ selected, opts }); return true; },
+    () => {},
+    () => { messages += 1; },
+    { error() {} },
+  );
+
+  // Double-start guard + abort when summary hidden while loading
+  const first = startFn(button);
+  assert.equal(button.disabled, true);
+  assert.equal(await startFn(button), false);
+  assert.equal(loadCount, 1);
+  summaryView.hidden = true;
+  resolveLoad.resolve(similarData);
+  assert.equal(await first, false);
+  assert.equal(began.length, 0);
+  assert.equal(state.sessionStarting, false);
+  assert.equal(button.disabled, false);
+
+  // Failure is recoverable and shows error message
+  summaryView.hidden = false;
+  const failure = startFn(button);
+  resolveLoad.reject(new Error("offline"));
+  assert.equal(await failure, false);
+  assert.equal(messages, 1);
+  assert.equal(state.sessionStarting, false);
+  assert.equal(button.disabled, false);
+
+  // Retry succeeds and starts a 5-question standard session
+  const retry = startFn(button);
+  resolveLoad.resolve(similarData);
+  assert.equal(await retry, true);
+  assert.equal(state.weaknessCountError, false);
+  assert.equal(detached, 1);
+  assert.equal(exited, 1);
+  assert.equal(began.length, 1);
+  assert.equal(began[0].selected.length, 5);
+  assert.equal(new Set(began[0].selected.map((q) => q.id)).size, 5);
+  assert.deepEqual(began[0].opts, { sessionMode: "standard" });
+  assert.equal(state.sessionStarting, false);
+  assert.equal(button.disabled, false);
+});
+
