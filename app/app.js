@@ -45,11 +45,12 @@ import {
   writeSimilarReturnContext,
 } from "./similar-questions.js?v=2026121310";
 import {
+  HARD_QUESTION_MAX_ACCURACY,
   loadRecommendationState,
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
-} from "./recommendations.js?v=2026122802";
+} from "./recommendations.js?v=2026122803";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -2916,12 +2917,27 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
   const recState = loadRecommendationState();
   const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
   const wrongQuestions = getSessionWrongQuestions();
+  const unansweredQuestions = state.allQuestions.filter(
+    (question) => learningRecord.getQuestion(question.id).attempts === 0,
+  );
+  const unansweredCalcCount = unansweredQuestions.filter(
+    (question) => question.difficulty === "calculation_basic",
+  ).length;
+  const unansweredHardCount = state.questionAttemptStatsStatus === "success"
+    ? unansweredQuestions.filter(
+      (question) => getEffectiveQuestionAccuracy(state.questionStats.get(String(question.id))) <= HARD_QUESTION_MAX_ACCURACY,
+    ).length
+    : 0;
   const nextCandidate = selectSummaryRecommendation({
     wrongQuestions,
     termGuides: state.termGuides || {},
     learningSummary,
     wrongQuestionIds: learningSummary.wrongQuestionIds,
     everWrongQuestionIds: learningRecord.getEverWrongQuestionIds(),
+    checkedQuestionIds: learningSummary.checkedQuestionIds,
+    unansweredHardCount,
+    unansweredCalcCount,
+    currentCalcMode: getCalcModeValue(),
     excludeKeys: state.summaryRecommendationExcludedKeys,
     recState,
   });
@@ -3070,6 +3086,75 @@ async function startRecommendedWeaknessSession(button = null) {
   }
 }
 
+function startRecommendedSavedSession() {
+  detachSummaryReader();
+  const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
+  const savedIds = new Set(learningSummary.checkedQuestionIds.map(String));
+  const savedPool = state.allQuestions.filter((question) => savedIds.has(String(question.id)));
+  if (!savedPool.length) {
+    showStart();
+    return false;
+  }
+  const selectedQuestions = pickRandomSet(savedPool, Math.min(5, savedPool.length));
+  completeSummaryExit();
+  return beginSession(selectedQuestions, { sessionMode: "standard" });
+}
+
+function startRecommendedCalcSession() {
+  detachSummaryReader();
+  const calcPool = state.allQuestions.filter(
+    (question) => question.difficulty === "calculation_basic"
+      && learningRecord.getQuestion(question.id).attempts === 0,
+  );
+  if (!calcPool.length) {
+    showStart();
+    return false;
+  }
+  const selectedQuestions = pickRandomSet(calcPool, Math.min(5, calcPool.length));
+  completeSummaryExit();
+  return beginSession(selectedQuestions, { sessionMode: "standard" });
+}
+
+async function startRecommendedHardSession(button = null) {
+  if (state.sessionStarting) return false;
+  state.sessionStarting = true;
+  const sessionId = state.sessionId;
+  if (button) button.disabled = true;
+  try {
+    if (state.questionAttemptStatsStatus !== "success") {
+      if (state.questionAttemptStatsStatus === "unavailable") {
+        state.questionAttemptStatsStatus = "not_started";
+      }
+      await loadQuestionAttemptCounts();
+      if (sessionId !== state.sessionId || summaryView.hidden) return false;
+      if (state.questionAttemptStatsStatus !== "success") {
+        showSimilarMessage("全体の正答率データを取得できませんでした。\n通信状況を確認して、もう一度お試しください。");
+        return false;
+      }
+    }
+    const hardPool = state.allQuestions.filter(
+      (question) => learningRecord.getQuestion(question.id).attempts === 0
+        && getEffectiveQuestionAccuracy(state.questionStats.get(String(question.id))) <= HARD_QUESTION_MAX_ACCURACY,
+    );
+    if (!hardPool.length) {
+      detachSummaryReader();
+      showStart();
+      return false;
+    }
+    const selectedQuestions = pickRandomSet(hardPool, Math.min(5, hardPool.length));
+    detachSummaryReader();
+    completeSummaryExit();
+    return beginSession(selectedQuestions, { sessionMode: "standard" });
+  } catch (error) {
+    console.error("難問チャレンジの準備に失敗しました。", error);
+    showSimilarMessage("難問チャレンジを準備できませんでした。\n通信状況を確認して、もう一度お試しください。");
+    return false;
+  } finally {
+    state.sessionStarting = false;
+    if (button?.isConnected) button.disabled = false;
+  }
+}
+
 async function openRecommendationInReader(candidate) {
   if (summaryReaderLaunching) return;
   summaryReaderLaunching = true;
@@ -3134,6 +3219,18 @@ async function handleSummaryRecommendationClick(candidate, button) {
   if (candidate.transitionMode === "in_app") {
     if (candidate.type === "weakness_focus") {
       await startRecommendedWeaknessSession(button);
+      return;
+    }
+    if (candidate.type === "hard_challenge") {
+      await startRecommendedHardSession(button);
+      return;
+    }
+    if (candidate.type === "calc_challenge") {
+      startRecommendedCalcSession();
+      return;
+    }
+    if (candidate.type === "saved_review") {
+      startRecommendedSavedSession();
       return;
     }
     startRecommendedWrongSession();

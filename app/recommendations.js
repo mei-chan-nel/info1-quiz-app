@@ -8,6 +8,14 @@ export const COOLDOWN_URL_CLICK = 5;
 export const COOLDOWN_TYPE_DISPLAY = 2;
 export const MAX_CONSECUTIVE_TERMS = 2;
 export const WEAKNESS_MIN_EVER_WRONG_COUNT = 5;
+export const HARD_QUESTION_MAX_ACCURACY = 50;
+export const HARD_CHALLENGE_MIN_CORRECT = 30;
+export const HARD_CHALLENGE_MIN_RATE = 75;
+export const HARD_CHALLENGE_MIN_POOL_COUNT = 5;
+export const CALC_CHALLENGE_MIN_CORRECT = 10;
+export const CALC_CHALLENGE_MIN_POOL_COUNT = 5;
+export const SAVED_REVIEW_MIN_COUNT = 5;
+export const SPECIAL_CHALLENGE_GROUP = "route2_challenge";
 
 export const QUICK_TRY_URL = "/mock-exams/#quick-try";
 export const PROGRAMMING_COURSE_URL = "/archive/programming-shortest-course.html";
@@ -205,6 +213,9 @@ export function recordRecommendationImpression(storage = defaultStorage(), recSt
   }
   if (candidate.cooldownType) {
     base.typeShown[candidate.cooldownType] = nextTurn;
+  }
+  if (candidate.cooldownGroup) {
+    base.typeShown[candidate.cooldownGroup] = nextTurn;
   }
   if (candidate.route === "route1") {
     if (candidate.type === "term") {
@@ -490,6 +501,48 @@ function toWeaknessFocusRecommendation() {
   };
 }
 
+function toSavedReviewRecommendation() {
+  return {
+    type: "saved_review",
+    route: "route2",
+    transitionMode: "in_app",
+    cooldownKey: "app:saved_review",
+    cooldownType: "saved_review",
+    cooldownGroup: SPECIAL_CHALLENGE_GROUP,
+    target: "saved_review",
+    url: null,
+    label: "保存しておいた問題に再挑戦する",
+  };
+}
+
+function toHardChallengeRecommendation() {
+  return {
+    type: "hard_challenge",
+    route: "route2",
+    transitionMode: "in_app",
+    cooldownKey: "app:hard_challenge",
+    cooldownType: "hard_challenge",
+    cooldownGroup: SPECIAL_CHALLENGE_GROUP,
+    target: "hard_challenge",
+    url: null,
+    label: "正答率50%以下の難問に挑戦する",
+  };
+}
+
+function toCalcChallengeRecommendation() {
+  return {
+    type: "calc_challenge",
+    route: "route2",
+    transitionMode: "in_app",
+    cooldownKey: "app:calc_challenge",
+    cooldownType: "calc_challenge",
+    cooldownGroup: SPECIAL_CHALLENGE_GROUP,
+    target: "calc_challenge",
+    url: null,
+    label: "計算問題に集中して挑戦する",
+  };
+}
+
 function toQuickTryRecommendation() {
   return {
     type: "quick_try",
@@ -522,6 +575,10 @@ export function selectSummaryRecommendation({
   learningSummary = null,
   wrongQuestionIds = [],
   everWrongQuestionIds = [],
+  checkedQuestionIds = [],
+  unansweredHardCount = 0,
+  unansweredCalcCount = 0,
+  currentCalcMode = "all",
   storage = defaultStorage(),
   excludeKeys = new Set(),
   recState = null,
@@ -535,6 +592,13 @@ export function selectSummaryRecommendation({
       .map((id) => String(id || "").trim())
       .filter(Boolean),
   ).size;
+  const savedCount = new Set(
+    (Array.isArray(checkedQuestionIds) ? checkedQuestionIds : [])
+      .map((id) => String(id || "").trim())
+      .filter(Boolean),
+  ).size;
+  const hardPoolCount = Math.max(0, Math.floor(Number(unansweredHardCount) || 0));
+  const calcPoolCount = Math.max(0, Math.floor(Number(unansweredCalcCount) || 0));
   const totalQuestions = Number(learningSummary?.totalQuestions || 0);
   const solvedCount = Number(learningSummary?.solved || 0);
   const hasUnansweredQuestions = !(totalQuestions > 0 && solvedCount >= totalQuestions);
@@ -578,6 +642,36 @@ export function selectSummaryRecommendation({
     && isAllowed("app:weakness_focus", "weakness_focus")
   ) {
     return toWeaknessFocusRecommendation();
+  }
+  if (!isTypeCoolingDown(currentState, SPECIAL_CHALLENGE_GROUP, nextTurn)) {
+    const specialCandidates = [];
+    if (savedCount >= SAVED_REVIEW_MIN_COUNT && isAllowed("app:saved_review", "saved_review")) {
+      specialCandidates.push(toSavedReviewRecommendation());
+    }
+    if (
+      totalCorrect >= HARD_CHALLENGE_MIN_CORRECT
+      && totalRate >= HARD_CHALLENGE_MIN_RATE
+      && hardPoolCount >= HARD_CHALLENGE_MIN_POOL_COUNT
+      && isAllowed("app:hard_challenge", "hard_challenge")
+    ) {
+      specialCandidates.push(toHardChallengeRecommendation());
+    }
+    if (
+      totalCorrect >= CALC_CHALLENGE_MIN_CORRECT
+      && currentCalcMode !== "only"
+      && calcPoolCount >= CALC_CHALLENGE_MIN_POOL_COUNT
+      && isAllowed("app:calc_challenge", "calc_challenge")
+    ) {
+      specialCandidates.push(toCalcChallengeRecommendation());
+    }
+    if (specialCandidates.length > 0) {
+      specialCandidates.sort((a, b) => {
+        const aShown = currentState.urlShown?.[a.cooldownKey] ?? -1;
+        const bShown = currentState.urlShown?.[b.cooldownKey] ?? -1;
+        return aShown - bShown;
+      });
+      return specialCandidates[0];
+    }
   }
   const q3Status = evaluateProgrammingQ3Status(storage);
   if (q3Status !== "exclude" && isAllowed(PROGRAMMING_COURSE_URL, "programming_course")) {

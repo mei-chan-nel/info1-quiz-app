@@ -3,12 +3,14 @@ import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  HARD_QUESTION_MAX_ACCURACY,
   LAB_CATALOG,
   MOCK_ATTEMPT_PREFIX,
   PROGRAMMING_COURSE_URL,
   QUICK_TRY_HISTORY_KEY,
   QUICK_TRY_URL,
   RECOMMENDATION_STORAGE_KEY,
+  SPECIAL_CHALLENGE_GROUP,
   TERM_SLUG_TO_LAB,
   TERM_STORAGE_KEY,
   WEAKNESS_MIN_EVER_WRONG_COUNT,
@@ -18,6 +20,7 @@ import {
   recordRecommendationImpression,
   selectSummaryRecommendation,
 } from "../app/recommendations.js";
+import { getEffectiveQuestionAccuracy } from "../app/accuracy-filter.js";
 import {
   WEAKNESS_SELECTION_CONFIG,
   buildWeaknessWeights,
@@ -686,5 +689,342 @@ test("startRecommendedWeaknessSession guards concurrency, aborts when leaving su
   assert.equal(await zeroPromise, false);
   assert.equal(shownStart, 1);
   assert.equal(began.length, 2);
+});
+
+test("route 2 special challenges enforce eligibility boundaries and never appear in route 1", () => {
+  const storage = createMemoryStorage();
+  const base = {
+    wrongQuestions: [],
+    learningSummary: { attempts: 10, correct: 5, rate: 50, solved: 10, totalQuestions: 100 },
+    wrongQuestionIds: [],
+    everWrongQuestionIds: [],
+    storage,
+  };
+
+  // saved_review: requires >=5 distinct IDs
+  assert.equal(
+    selectSummaryRecommendation({ ...base, checkedQuestionIds: ["s1", "s2", "s3", "s4"] }).type,
+    "programming_course",
+  );
+  assert.equal(
+    selectSummaryRecommendation({ ...base, checkedQuestionIds: ["s1", "s1", "s1", "s1", "s1"] }).type,
+    "programming_course",
+  );
+  assert.deepEqual(
+    selectSummaryRecommendation({ ...base, checkedQuestionIds: ["s1", "s2", "s3", "s4", "s5"] }),
+    {
+      type: "saved_review",
+      route: "route2",
+      transitionMode: "in_app",
+      cooldownKey: "app:saved_review",
+      cooldownType: "saved_review",
+      cooldownGroup: SPECIAL_CHALLENGE_GROUP,
+      target: "saved_review",
+      url: null,
+      label: "保存しておいた問題に再挑戦する",
+    },
+  );
+
+  // hard_challenge: requires correct >= 30, rate >= 75, unansweredHardCount >= 5
+  const hardSummaryOk = { attempts: 40, correct: 30, rate: 75, solved: 40, totalQuestions: 100 };
+  assert.equal(
+    selectSummaryRecommendation({
+      ...base,
+      learningSummary: { attempts: 39, correct: 29, rate: 75, solved: 39, totalQuestions: 100 },
+      unansweredHardCount: 5,
+    }).type,
+    "programming_course",
+  );
+  assert.equal(
+    selectSummaryRecommendation({
+      ...base,
+      learningSummary: { attempts: 41, correct: 30, rate: 74, solved: 41, totalQuestions: 100 },
+      unansweredHardCount: 5,
+    }).type,
+    "programming_course",
+  );
+  assert.equal(
+    selectSummaryRecommendation({ ...base, learningSummary: hardSummaryOk, unansweredHardCount: 4 }).type,
+    "programming_course",
+  );
+  assert.deepEqual(
+    selectSummaryRecommendation({ ...base, learningSummary: hardSummaryOk, unansweredHardCount: 5 }),
+    {
+      type: "hard_challenge",
+      route: "route2",
+      transitionMode: "in_app",
+      cooldownKey: "app:hard_challenge",
+      cooldownType: "hard_challenge",
+      cooldownGroup: SPECIAL_CHALLENGE_GROUP,
+      target: "hard_challenge",
+      url: null,
+      label: "正答率50%以下の難問に挑戦する",
+    },
+  );
+
+  // calc_challenge: requires correct >= 10, currentCalcMode !== "only", unansweredCalcCount >= 5
+  const calcSummaryOk = { attempts: 20, correct: 10, rate: 50, solved: 20, totalQuestions: 100 };
+  assert.equal(
+    selectSummaryRecommendation({
+      ...base,
+      learningSummary: { attempts: 20, correct: 9, rate: 45, solved: 20, totalQuestions: 100 },
+      unansweredCalcCount: 5,
+    }).type,
+    "programming_course",
+  );
+  assert.equal(
+    selectSummaryRecommendation({
+      ...base,
+      learningSummary: calcSummaryOk,
+      unansweredCalcCount: 5,
+      currentCalcMode: "only",
+    }).type,
+    "programming_course",
+  );
+  assert.equal(
+    selectSummaryRecommendation({ ...base, learningSummary: calcSummaryOk, unansweredCalcCount: 4 }).type,
+    "programming_course",
+  );
+  assert.deepEqual(
+    selectSummaryRecommendation({ ...base, learningSummary: calcSummaryOk, unansweredCalcCount: 5 }),
+    {
+      type: "calc_challenge",
+      route: "route2",
+      transitionMode: "in_app",
+      cooldownKey: "app:calc_challenge",
+      cooldownType: "calc_challenge",
+      cooldownGroup: SPECIAL_CHALLENGE_GROUP,
+      target: "calc_challenge",
+      url: null,
+      label: "計算問題に集中して挑戦する",
+    },
+  );
+
+  // None of the three ever appear in Route 1
+  const route1 = selectSummaryRecommendation({
+    wrongQuestions: [{ id: "q1", tags: ["未公開タグ"] }],
+    termGuides: SAMPLE_GUIDES,
+    learningSummary: hardSummaryOk,
+    wrongQuestionIds: ["q1"],
+    everWrongQuestionIds: ["q1", "q2", "q3", "q4", "q5"],
+    checkedQuestionIds: ["s1", "s2", "s3", "s4", "s5"],
+    unansweredHardCount: 10,
+    unansweredCalcCount: 10,
+    storage,
+  });
+  assert.equal(route1, null);
+});
+
+test("route 2 rotates fairly across 12 turns and enforces route2_challenge group cooldown", () => {
+  const storage = createMemoryStorage();
+  const context = {
+    wrongQuestions: [],
+    learningSummary: { attempts: 80, correct: 60, rate: 75, solved: 50, totalQuestions: 200 },
+    wrongQuestionIds: [],
+    everWrongQuestionIds: ["q1", "q2", "q3", "q4", "q5"],
+    checkedQuestionIds: ["s1", "s2", "s3", "s4", "s5"],
+    unansweredHardCount: 20,
+    unansweredCalcCount: 20,
+    currentCalcMode: "all",
+    storage,
+  };
+
+  let state = loadRecommendationState(storage);
+  const seen = [];
+  for (let i = 0; i < 12; i += 1) {
+    const rec = selectSummaryRecommendation({ ...context, recState: state });
+    seen.push(rec.type);
+    state = recordRecommendationImpression(storage, state, rec);
+  }
+  assert.deepEqual(seen, [
+    "quick_try",
+    "weakness_focus",
+    "saved_review",
+    "programming_course",
+    "quick_try",
+    "weakness_focus",
+    "hard_challenge",
+    "programming_course",
+    "quick_try",
+    "weakness_focus",
+    "calc_challenge",
+    "programming_course",
+  ]);
+
+  // Group cooldown blocks a second special challenge for 2 turns even when quick_try & weakness_focus are unavailable
+  const groupStorage = createMemoryStorage();
+  const onlySpecials = {
+    wrongQuestions: [],
+    learningSummary: { attempts: 40, correct: 30, rate: 75, solved: 40, totalQuestions: 200 },
+    wrongQuestionIds: [],
+    everWrongQuestionIds: [],
+    checkedQuestionIds: ["s1", "s2", "s3", "s4", "s5"],
+    unansweredHardCount: 20,
+    unansweredCalcCount: 20,
+    storage: groupStorage,
+  };
+  let groupState = loadRecommendationState(groupStorage);
+  const groupSeen = [];
+  for (let i = 0; i < 4; i += 1) {
+    const rec = selectSummaryRecommendation({ ...onlySpecials, recState: groupState });
+    groupSeen.push(rec?.type ?? null);
+    if (rec) {
+      groupState = recordRecommendationImpression(groupStorage, groupState, rec);
+    } else {
+      groupState = { ...groupState, turn: groupState.turn + 1 };
+    }
+  }
+  assert.deepEqual(groupSeen, [
+    "saved_review",
+    "programming_course",
+    null,
+    "hard_challenge",
+  ]);
+});
+
+test("startRecommendedSavedSession, startRecommendedCalcSession, and startRecommendedHardSession filter properly", async () => {
+  const appSource = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  const savedMatch = appSource.match(/function startRecommendedSavedSession\([\s\S]*?(?=\nfunction startRecommendedCalcSession\()/);
+  const calcMatch = appSource.match(/function startRecommendedCalcSession\([\s\S]*?(?=\nasync function startRecommendedHardSession\()/);
+  const hardMatch = appSource.match(/async function startRecommendedHardSession\([\s\S]*?(?=\nasync function openRecommendationInReader\()/);
+  assert.ok(savedMatch && calcMatch && hardMatch, "All three starter functions should exist");
+
+  const pickRandomSet = (pool, count) => pool.slice(0, count);
+
+  // saved_review
+  {
+    const allQuestions = ["s1", "s2", "s3", "s4", "s5", "s6", "other"].map((id) => ({ id }));
+    let checkedIds = ["s1", "s2", "s3", "s4", "s5", "s6"];
+    let began = [];
+    let shownStart = 0;
+    const savedFn = new Function(
+      "state", "FIELD_DEFINITIONS", "learningRecord", "detachSummaryReader",
+      "pickRandomSet", "completeSummaryExit", "beginSession", "showStart",
+      `${savedMatch[0]}\nreturn startRecommendedSavedSession;`,
+    )(
+      { allQuestions }, [],
+      { summarize: () => ({ checkedQuestionIds: checkedIds }) },
+      () => {}, pickRandomSet, () => {},
+      (selected, opts) => { began.push({ selected, opts }); return true; },
+      () => { shownStart += 1; },
+    );
+    assert.equal(savedFn(), true);
+    assert.deepEqual(began[0].selected.map((q) => q.id), ["s1", "s2", "s3", "s4", "s5"]);
+    assert.deepEqual(began[0].opts, { sessionMode: "standard" });
+    checkedIds = [];
+    assert.equal(savedFn(), false);
+    assert.equal(shownStart, 1);
+  }
+
+  // calc_challenge
+  {
+    const allQuestions = [
+      { id: "c1", difficulty: "calculation_basic" },
+      { id: "c2", difficulty: "calculation_basic" },
+      { id: "c3", difficulty: "calculation_basic" },
+      { id: "c4", difficulty: "calculation_basic" },
+      { id: "c5", difficulty: "calculation_basic" },
+      { id: "c_done", difficulty: "calculation_basic" },
+      { id: "n1", difficulty: "basic" },
+    ];
+    let began = [];
+    const calcFn = new Function(
+      "state", "learningRecord", "detachSummaryReader",
+      "pickRandomSet", "completeSummaryExit", "beginSession", "showStart",
+      `${calcMatch[0]}\nreturn startRecommendedCalcSession;`,
+    )(
+      { allQuestions },
+      { getQuestion: (id) => ({ attempts: id === "c_done" ? 1 : 0 }) },
+      () => {}, pickRandomSet, () => {},
+      (selected, opts) => { began.push({ selected, opts }); return true; },
+      () => {},
+    );
+    assert.equal(calcFn(), true);
+    assert.deepEqual(began[0].selected.map((q) => q.id), ["c1", "c2", "c3", "c4", "c5"]);
+    assert.deepEqual(began[0].opts, { sessionMode: "standard" });
+  }
+
+  // hard_challenge
+  {
+    const allQuestions = ["h1", "h2", "h3", "h4", "h5", "h_done", "easy", "low_att"].map((id) => ({ id }));
+    const stats = new Map([
+      ["h1", { attempts: 30, correct: 10 }],      // 33%
+      ["h2", { attempts: 20, correct: 10 }],      // 50% (included)
+      ["h3", { attempts: 25, correct: 8 }],       // 32%
+      ["h4", { attempts: 40, correct: 15 }],      // 38%
+      ["h5", { attempts: 50, correct: 25 }],      // 50% (included)
+      ["h_done", { attempts: 20, correct: 2 }],   // 10% but answered
+      ["easy", { attempts: 20, correct: 11 }],    // 55% (excluded)
+      ["low_att", { attempts: 5, correct: 0 }],   // <20 attempts -> fallback 75% (excluded)
+    ]);
+    let resolveLoad;
+    let loadCount = 0;
+    let began = [];
+    let messages = 0;
+    let nextStatus = "success";
+    const state = {
+      sessionStarting: false,
+      sessionId: 1,
+      allQuestions,
+      questionAttemptStatsStatus: "not_started",
+      questionStats: new Map(),
+    };
+    const summaryView = { hidden: false };
+    const button = { disabled: false, isConnected: true };
+
+    const hardFn = new Function(
+      "state", "summaryView", "loadQuestionAttemptCounts", "learningRecord",
+      "getEffectiveQuestionAccuracy", "HARD_QUESTION_MAX_ACCURACY",
+      "detachSummaryReader", "pickRandomSet", "completeSummaryExit",
+      "beginSession", "showStart", "showSimilarMessage", "console",
+      `${hardMatch[0]}\nreturn startRecommendedHardSession;`,
+    )(
+      state, summaryView,
+      () => {
+        loadCount += 1;
+        return new Promise((resolve) => {
+          resolveLoad = resolve;
+        });
+      },
+      { getQuestion: (id) => ({ attempts: id === "h_done" ? 1 : 0 }) },
+      getEffectiveQuestionAccuracy, HARD_QUESTION_MAX_ACCURACY,
+      () => {}, pickRandomSet, () => {},
+      (selected, opts) => { began.push({ selected, opts }); return true; },
+      () => {}, () => { messages += 1; }, { error() {} },
+    );
+
+    // Concurrency guard + abort when summary hidden
+    const first = hardFn(button);
+    assert.equal(button.disabled, true);
+    assert.equal(await hardFn(button), false);
+    assert.equal(loadCount, 1);
+    summaryView.hidden = true;
+    resolveLoad();
+    assert.equal(await first, false);
+    assert.equal(state.sessionStarting, false);
+    assert.equal(button.disabled, false);
+
+    // Unavailable stats => shows error dialog
+    summaryView.hidden = false;
+    nextStatus = "unavailable";
+    const failPromise = hardFn(button);
+    state.questionAttemptStatsStatus = nextStatus;
+    resolveLoad();
+    assert.equal(await failPromise, false);
+    assert.equal(messages, 1);
+    assert.equal(state.sessionStarting, false);
+    assert.equal(button.disabled, false);
+
+    // Retry succeeds and picks only unanswered <=50% questions (h1..h5)
+    const okPromise = hardFn(button);
+    state.questionAttemptStatsStatus = "success";
+    state.questionStats = stats;
+    resolveLoad();
+    assert.equal(await okPromise, true);
+    assert.deepEqual(began[0].selected.map((q) => q.id), ["h1", "h2", "h3", "h4", "h5"]);
+    assert.deepEqual(began[0].opts, { sessionMode: "standard" });
+    assert.equal(state.sessionStarting, false);
+    assert.equal(button.disabled, false);
+  }
 });
 
