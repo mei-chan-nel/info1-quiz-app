@@ -49,7 +49,7 @@ import {
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
-} from "./recommendations.js?v=2026122801";
+} from "./recommendations.js?v=2026122802";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -3039,7 +3039,8 @@ async function startRecommendedWeaknessSession(button = null) {
       similarData,
     }).weights;
     const weaknessPool = state.allQuestions.filter(
-      (question) => (weaknessWeights.get(String(question.id)) || 0) > 0,
+      (question) => (weaknessWeights.get(String(question.id)) || 0) > 0
+        && learningRecord.getQuestion(question.id).attempts === 0,
     );
     if (!weaknessPool.length) {
       detachSummaryReader();

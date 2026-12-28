@@ -486,7 +486,7 @@ function toWeaknessFocusRecommendation() {
     cooldownType: "weakness_focus",
     target: "weakness_focus",
     url: null,
-    label: "苦手重点の問題に挑戦する",
+    label: "あなたの苦手な問題を重点的に出題する",
   };
 }
 
@@ -535,6 +535,9 @@ export function selectSummaryRecommendation({
       .map((id) => String(id || "").trim())
       .filter(Boolean),
   ).size;
+  const totalQuestions = Number(learningSummary?.totalQuestions || 0);
+  const solvedCount = Number(learningSummary?.solved || 0);
+  const hasUnansweredQuestions = !(totalQuestions > 0 && solvedCount >= totalQuestions);
 
   const isAllowed = (key, cooldownType = null) => (
     !excluded.has(key)
@@ -569,12 +572,9 @@ export function selectSummaryRecommendation({
   if (totalCorrect >= 50 && totalRate >= 70 && isAllowed(QUICK_TRY_URL, "quick_try")) {
     return toQuickTryRecommendation();
   }
-  if (wrongCount >= 5 && isAllowed("app:wrong_review", "wrong_review")) {
-    return toWrongReviewRecommendation("route2");
-  }
   if (
-    wrongCount < 5
-    && everWrongCount >= WEAKNESS_MIN_EVER_WRONG_COUNT
+    everWrongCount >= WEAKNESS_MIN_EVER_WRONG_COUNT
+    && hasUnansweredQuestions
     && isAllowed("app:weakness_focus", "weakness_focus")
   ) {
     return toWeaknessFocusRecommendation();
