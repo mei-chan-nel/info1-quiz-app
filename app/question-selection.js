@@ -6,6 +6,7 @@ export const QUESTION_SELECTION_CONFIG = Object.freeze({
   RECENT_ANSWER_WEIGHT: 0.25,
   RECENT_ANSWER_VALID_DAYS: 7,
   QUESTION_STATS_BATCH_SIZE: 200,
+  MAX_QUANTILE_BUCKETS: 10,
 });
 
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -332,42 +333,65 @@ export function selectWeightedQuestionSet({
     config,
   });
   if (typeof getAccuracy === "function") {
-    const buckets = partitionQuestionsByAccuracyQuantiles({
-      questions: candidates,
-      count: selectionCount,
-      getAccuracy,
-      random,
-    });
+    const maxBuckets = Math.max(
+      1,
+      Math.floor(
+        Number(config?.MAX_QUANTILE_BUCKETS)
+        || QUESTION_SELECTION_CONFIG.MAX_QUANTILE_BUCKETS,
+      ),
+    );
     const fieldOrderKeys = [...groups.keys()];
     const selectedQuestions = [];
-    for (const bucket of buckets) {
-      const bucketGroups = new Map(fieldOrderKeys.map((fieldId) => [fieldId, []]));
-      for (const question of bucket) {
-        const fieldId = fieldByQuestionId.get(getQuestionId(question));
-        if (!bucketGroups.has(fieldId)) {
-          bucketGroups.set(fieldId, []);
+    let remainingCandidates = [...candidates];
+    while (selectedQuestions.length < selectionCount && remainingCandidates.length > 0) {
+      const roundCount = Math.min(
+        selectionCount - selectedQuestions.length,
+        maxBuckets,
+        remainingCandidates.length,
+      );
+      const buckets = partitionQuestionsByAccuracyQuantiles({
+        questions: remainingCandidates,
+        count: roundCount,
+        getAccuracy,
+        random,
+      });
+      const pickedIds = new Set();
+      for (const bucket of buckets) {
+        const bucketGroups = new Map(fieldOrderKeys.map((fieldId) => [fieldId, []]));
+        for (const question of bucket) {
+          const fieldId = fieldByQuestionId.get(getQuestionId(question));
+          if (!bucketGroups.has(fieldId)) {
+            bucketGroups.set(fieldId, []);
+          }
+          bucketGroups.get(fieldId).push(question);
         }
-        bucketGroups.get(fieldId).push(question);
+        const remainingFields = [...bucketGroups].filter(([, remaining]) => remaining.length > 0);
+        if (!remainingFields.length) {
+          continue;
+        }
+        const selectedField = weightedPickOne(remainingFields, {
+          getWeight: ([, remaining]) => remaining.length,
+          random,
+        });
+        const remainingQuestions = selectedField?.[1];
+        if (!remainingQuestions?.length) {
+          continue;
+        }
+        const selectedQuestion = weightedPickOne(remainingQuestions, {
+          getWeight: (question) => weights.get(getQuestionId(question))?.finalWeight ?? 1,
+          random,
+        });
+        if (selectedQuestion) {
+          selectedQuestions.push(selectedQuestion);
+          pickedIds.add(getQuestionId(selectedQuestion));
+        }
       }
-      const remainingFields = [...bucketGroups].filter(([, remaining]) => remaining.length > 0);
-      if (!remainingFields.length) {
-        continue;
+      if (!pickedIds.size) {
+        break;
       }
-      const selectedField = weightedPickOne(remainingFields, {
-        getWeight: ([, remaining]) => remaining.length,
-        random,
-      });
-      const remainingQuestions = selectedField?.[1];
-      if (!remainingQuestions?.length) {
-        continue;
-      }
-      const selectedQuestion = weightedPickOne(remainingQuestions, {
-        getWeight: (question) => weights.get(getQuestionId(question))?.finalWeight ?? 1,
-        random,
-      });
-      if (selectedQuestion) {
-        selectedQuestions.push(selectedQuestion);
-      }
+      remainingCandidates = remainingCandidates.filter(
+        (question) => !pickedIds.has(getQuestionId(question)),
+      );
     }
     return selectedQuestions;
   }

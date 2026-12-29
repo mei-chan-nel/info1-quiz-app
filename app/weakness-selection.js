@@ -1,4 +1,8 @@
-import { partitionQuestionsByAccuracyQuantiles, weightedPickOne } from "./question-selection.js?v=2026122901";
+import {
+  QUESTION_SELECTION_CONFIG,
+  partitionQuestionsByAccuracyQuantiles,
+  weightedPickOne,
+} from "./question-selection.js?v=2026122902";
 
 export const WEAKNESS_SELECTION_CONFIG = Object.freeze({
   UNLOCK_COUNT: 5,
@@ -106,21 +110,39 @@ export function selectWeaknessQuestionSet({
     return [];
   }
   if (typeof getAccuracy === "function") {
-    const buckets = partitionQuestionsByAccuracyQuantiles({
-      questions: positive,
-      count: effectiveCount,
-      getAccuracy,
-      random,
-    });
+    const maxBuckets = Math.max(
+      1,
+      Math.floor(Number(QUESTION_SELECTION_CONFIG.MAX_QUANTILE_BUCKETS) || 10),
+    );
     const selected = [];
-    for (const bucket of buckets) {
-      const question = weightedPickOne(bucket, {
-        getWeight: (candidate) => weights.get(String(candidate.id)),
+    let remaining = [...positive];
+    while (selected.length < effectiveCount && remaining.length > 0) {
+      const roundCount = Math.min(
+        effectiveCount - selected.length,
+        maxBuckets,
+        remaining.length,
+      );
+      const buckets = partitionQuestionsByAccuracyQuantiles({
+        questions: remaining,
+        count: roundCount,
+        getAccuracy,
         random,
       });
-      if (question) {
-        selected.push(question);
+      const pickedIds = new Set();
+      for (const bucket of buckets) {
+        const question = weightedPickOne(bucket, {
+          getWeight: (candidate) => weights.get(String(candidate.id)),
+          random,
+        });
+        if (question) {
+          selected.push(question);
+          pickedIds.add(String(question.id));
+        }
       }
+      if (!pickedIds.size) {
+        break;
+      }
+      remaining = remaining.filter((question) => !pickedIds.has(String(question.id)));
     }
     return selected;
   }

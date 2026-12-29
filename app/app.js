@@ -1,7 +1,7 @@
 import {
   QUESTION_SELECTION_CONFIG,
   selectWeightedQuestionSet,
-} from "./question-selection.js?v=2026122901";
+} from "./question-selection.js?v=2026122902";
 import {
   buildExplanation,
   createQuestionView,
@@ -14,7 +14,7 @@ import {
   buildWeaknessWeights,
   isWeaknessUnlocked,
   selectWeaknessQuestionSet,
-} from "./weakness-selection.js?v=2026122901";
+} from "./weakness-selection.js?v=2026122902";
 import {
   ACCURACY_MAX,
   ACCURACY_MIN,

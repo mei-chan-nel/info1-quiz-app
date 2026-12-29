@@ -230,3 +230,56 @@ test("quantile weakness selection handles short pools, ties, and omitted getAccu
   });
   assert.deepEqual(legacy.map((q) => q.id), ["a", "b"]);
 });
+
+test("quantile weakness selection caps rounds at 10 buckets and re-partitions remaining pool", () => {
+  // 30 positive questions, count=15 -> 10 quantiles + 5 quantiles on remaining 20
+  const pool30 = Array.from({ length: 30 }, (_, index) => ({ id: `w${String(index).padStart(2, "0")}`, field_ids: ["field"] }));
+  const weights30 = new Map(pool30.map((item) => [item.id, 1]));
+  const accuracy30 = new Map(pool30.map((item, index) => [item.id, 100 - index * 2]));
+  const picked15 = selectWeaknessQuestionSet({
+    questions: [...pool30].reverse(),
+    count: 15,
+    weights: weights30,
+    getAccuracy: (item) => accuracy30.get(item.id),
+    random: () => 0,
+  });
+  assert.equal(picked15.length, 15);
+  assert.equal(new Set(picked15.map((item) => item.id)).size, 15);
+  const rates15 = picked15.map((item) => accuracy30.get(item.id));
+  for (let i = 1; i < 10; i += 1) {
+    assert.ok(rates15[i - 1] > rates15[i], `round 1 order broken at ${i}`);
+  }
+  assert.ok(rates15[10] > rates15[9], "round 2 did not reset");
+  for (let i = 11; i < 15; i += 1) {
+    assert.ok(rates15[i - 1] > rates15[i], `round 2 order broken at ${i}`);
+  }
+  assert.deepEqual(
+    picked15.map((item) => item.id),
+    [
+      "w00", "w03", "w06", "w09", "w12", "w15", "w18", "w21", "w24", "w27",
+      "w01", "w07", "w13", "w19", "w25",
+    ],
+  );
+
+  // 25 positive questions, count=25 -> 3 rounds: 10 + 10 + 5
+  const pool25 = Array.from({ length: 25 }, (_, index) => ({ id: `x${String(index).padStart(2, "0")}`, field_ids: ["field"] }));
+  const weights25 = new Map(pool25.map((item) => [item.id, 1]));
+  const accuracy25 = new Map(pool25.map((item, index) => [item.id, 100 - index * 3]));
+  const picked25 = selectWeaknessQuestionSet({
+    questions: [...pool25].reverse(),
+    count: 25,
+    weights: weights25,
+    getAccuracy: (item) => accuracy25.get(item.id),
+    random: () => 0,
+  });
+  assert.equal(picked25.length, 25);
+  assert.equal(new Set(picked25.map((item) => item.id)).size, 25);
+  const rates25 = picked25.map((item) => accuracy25.get(item.id));
+  for (const [start, end] of [[0, 10], [10, 20], [20, 25]]) {
+    for (let i = start + 1; i < end; i += 1) {
+      assert.ok(rates25[i - 1] > rates25[i], `round [${start},${end}) broken at ${i}`);
+    }
+  }
+  assert.ok(rates25[10] > rates25[9]);
+  assert.ok(rates25[20] > rates25[19]);
+});

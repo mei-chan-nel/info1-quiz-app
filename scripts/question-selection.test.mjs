@@ -498,6 +498,64 @@ test("selectWeightedQuestionSet with getAccuracy respects bucket field counts, a
   assert.equal(fallback[1].id, "h_a1");
 });
 
+test("selectWeightedQuestionSet caps quantile rounds at MAX_QUANTILE_BUCKETS=10 and re-partitions remaining pool", () => {
+  assert.equal(QUESTION_SELECTION_CONFIG.MAX_QUANTILE_BUCKETS, 10);
+
+  // 30 questions, count=15 -> round 1 picks 10 quantiles, round 2 re-partitions remaining 20 into 5 quantiles
+  const pool30 = Array.from({ length: 30 }, (_, index) => question(`q${String(index).padStart(2, "0")}`, "a"));
+  const accuracy30 = new Map(pool30.map((item, index) => [item.id, 100 - index * 2]));
+  const picked15 = selectWeightedQuestionSet({
+    questions: [...pool30].reverse(),
+    count: 15,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+    getAccuracy: (item) => accuracy30.get(item.id),
+    random: () => 0,
+  });
+  assert.equal(picked15.length, 15);
+  assert.equal(new Set(picked15.map((item) => item.id)).size, 15);
+  const rates15 = picked15.map((item) => accuracy30.get(item.id));
+  // Round 1 (indices 0..9): strictly descending across 10 buckets
+  for (let i = 1; i < 10; i += 1) {
+    assert.ok(rates15[i - 1] > rates15[i], `round 1 order broken at ${i}: ${rates15[i - 1]} <= ${rates15[i]}`);
+  }
+  // Round 2 (indices 10..14): resets to higher accuracy than end of round 1, then strictly descending across 5 buckets
+  assert.ok(rates15[10] > rates15[9], `round 2 did not reset: ${rates15[10]} <= ${rates15[9]}`);
+  for (let i = 11; i < 15; i += 1) {
+    assert.ok(rates15[i - 1] > rates15[i], `round 2 order broken at ${i}: ${rates15[i - 1]} <= ${rates15[i]}`);
+  }
+  // Exact expected picks with random=0 (first item of each bucket)
+  assert.deepEqual(
+    picked15.map((item) => item.id),
+    [
+      "q00", "q03", "q06", "q09", "q12", "q15", "q18", "q21", "q24", "q27",
+      "q01", "q07", "q13", "q19", "q25",
+    ],
+  );
+
+  // 25 questions, count=25 (M === count > 10) -> 3 rounds: 10 + 10 + 5
+  const pool25 = Array.from({ length: 25 }, (_, index) => question(`p${String(index).padStart(2, "0")}`, "a"));
+  const accuracy25 = new Map(pool25.map((item, index) => [item.id, 100 - index * 3]));
+  const picked25 = selectWeightedQuestionSet({
+    questions: [...pool25].reverse(),
+    count: 25,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+    getAccuracy: (item) => accuracy25.get(item.id),
+    random: () => 0,
+  });
+  assert.equal(picked25.length, 25);
+  assert.equal(new Set(picked25.map((item) => item.id)).size, 25);
+  const rates25 = picked25.map((item) => accuracy25.get(item.id));
+  for (const [start, end] of [[0, 10], [10, 20], [20, 25]]) {
+    for (let i = start + 1; i < end; i += 1) {
+      assert.ok(rates25[i - 1] > rates25[i], `round [${start},${end}) broken at ${i}: ${rates25[i - 1]} <= ${rates25[i]}`);
+    }
+  }
+  assert.ok(rates25[10] > rates25[9]);
+  assert.ok(rates25[20] > rates25[19]);
+});
+
 function question(id, fieldId) {
   return { id, field_ids: [fieldId] };
 }
