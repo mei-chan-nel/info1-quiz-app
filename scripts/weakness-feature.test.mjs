@@ -250,3 +250,86 @@ test("set size is capped by the active pool, becomes zero when empty, and waits 
   update(2);
   assert.equal(state.setSize, 2);
 });
+
+test("startSelectedSession passes exact accuracy getter when stats are ready and null otherwise", () => {
+  const sample = questions.slice(0, 3);
+  const questionStats = new Map([
+    [sample[0].id, { attempts: 300, correct: 200 }],
+    [sample[1].id, { attempts: 5, correct: 0 }],
+    [sample[2].id, { attempts: 300, correct: 100 }],
+  ]);
+
+  for (const status of ["success", "loading", "unavailable", "not_started"]) {
+    const weightedCalls = [];
+    const weaknessCalls = [];
+    const state = {
+      setSize: 3,
+      questionAttemptStatsStatus: status,
+      questionAttemptCounts: new Map(),
+      questionStats,
+    };
+    const startSelected = new Function(
+      "state",
+      "getQuestionPool",
+      "updateStartControls",
+      "updateSetSizeControls",
+      "getSelectedFields",
+      "FIELD_DEFINITIONS",
+      "learningRecord",
+      "getEffectiveQuestionAccuracyExact",
+      "selectWeaknessQuestionSet",
+      "selectWeightedQuestionSet",
+      "pickRandomSet",
+      "beginSession",
+      "console",
+      `${extract("startSelectedSession")}\nreturn startSelectedSession;`,
+    )(
+      state,
+      () => sample,
+      () => {},
+      () => {},
+      () => fieldIds.map((id) => ({ id })),
+      fieldIds.map((id) => ({ id })),
+      { getQuestion: () => ({ answeredAt: null }) },
+      (row) => {
+        if (!row || row.attempts < 20) return 75;
+        return (Math.min(row.correct, row.attempts) / row.attempts) * 100;
+      },
+      (options) => {
+        weaknessCalls.push(options);
+        return options.questions.slice(0, options.count);
+      },
+      (options) => {
+        weightedCalls.push(options);
+        return options.questions.slice(0, options.count);
+      },
+      (pool, count) => pool.slice(0, count),
+      (selected) => selected,
+      { warn() {}, error() {} },
+    );
+
+    startSelected(null);
+    startSelected(new Map(sample.map((q) => [q.id, 1])));
+
+    assert.equal(weightedCalls.length, 1);
+    assert.equal(weaknessCalls.length, 1);
+    for (const call of [weightedCalls[0], weaknessCalls[0]]) {
+      if (status === "success") {
+        assert.equal(call.attemptStatsAvailable, true);
+        assert.equal(typeof call.getAccuracy, "function");
+        assert.ok(Math.abs(call.getAccuracy(sample[0]) - (200 / 300) * 100) < 1e-12);
+        assert.equal(call.getAccuracy(sample[1]), 75);
+        assert.ok(Math.abs(call.getAccuracy(sample[2]) - (100 / 300) * 100) < 1e-12);
+      } else {
+        assert.equal(call.attemptStatsAvailable, false);
+        assert.equal(call.getAccuracy, null);
+      }
+    }
+  }
+});
+
+test("startRecommendedWeaknessSession does not pass getAccuracy", () => {
+  const recSource = extract("startRecommendedWeaknessSession");
+  assert.ok(recSource.includes("selectWeaknessQuestionSet("));
+  assert.ok(!recSource.includes("getAccuracy"));
+});

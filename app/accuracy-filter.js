@@ -36,7 +36,7 @@ export function isAccuracyFilterActive(range) {
   return normalized.min > ACCURACY_MIN || normalized.max < ACCURACY_MAX;
 }
 
-export function getEffectiveQuestionAccuracy(statsRow) {
+export function getEffectiveQuestionAccuracyExact(statsRow) {
   const attempts = Number(statsRow?.attempts);
   const correct = Number(statsRow?.correct);
   if (
@@ -49,7 +49,11 @@ export function getEffectiveQuestionAccuracy(statsRow) {
     return LOW_ATTEMPT_FALLBACK_RATE;
   }
   const clampedCorrect = Math.min(correct, attempts);
-  return Math.round((clampedCorrect / attempts) * 100);
+  return (clampedCorrect / attempts) * 100;
+}
+
+export function getEffectiveQuestionAccuracy(statsRow) {
+  return Math.round(getEffectiveQuestionAccuracyExact(statsRow));
 }
 
 export function matchesAccuracyStats(statsRow, range) {

@@ -11,6 +11,7 @@ import {
   computeAccuracyBubblePositions,
   formatAccuracyRangeShare,
   getEffectiveQuestionAccuracy,
+  getEffectiveQuestionAccuracyExact,
   isAccuracyFilterActive,
   matchesAccuracyStats,
   normalizeAccuracyRange,
@@ -83,6 +84,34 @@ test("getEffectiveQuestionAccuracy treats fewer than 20 attempts or missing/inva
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 300, correct: 100 }), 33);
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 300, correct: 200 }), 67);
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 25 }), 100);
+});
+
+test("getEffectiveQuestionAccuracyExact returns unrounded rates for 20+ attempts and 75 fallback otherwise", () => {
+  assert.equal(getEffectiveQuestionAccuracyExact(undefined), 75);
+  assert.equal(getEffectiveQuestionAccuracyExact(null), 75);
+  assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 0, correct: 0 }), 75);
+  assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 19, correct: 0 }), 75);
+  assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 19, correct: 19 }), 75);
+  assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 25, correct: -1 }), 75);
+  assert.equal(getEffectiveQuestionAccuracyExact({ attempts: Number.NaN, correct: 10 }), 75);
+
+  const twoThirds = getEffectiveQuestionAccuracyExact({ attempts: 300, correct: 200 });
+  const slightlyHigher = getEffectiveQuestionAccuracyExact({ attempts: 300, correct: 201 });
+  assert.ok(Math.abs(twoThirds - (200 / 300) * 100) < 1e-12);
+  assert.equal(slightlyHigher, 67);
+  assert.ok(slightlyHigher > twoThirds);
+  assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 20, correct: 25 }), 100);
+
+  for (const row of [
+    undefined,
+    { attempts: 10, correct: 2 },
+    { attempts: 20, correct: 0 },
+    { attempts: 300, correct: 100 },
+    { attempts: 300, correct: 200 },
+    { attempts: 20, correct: 20 },
+  ]) {
+    assert.equal(Math.round(getEffectiveQuestionAccuracyExact(row)), getEffectiveQuestionAccuracy(row));
+  }
 });
 
 test("matchesAccuracyStats handles boundaries and low-attempt fallback accurately", () => {

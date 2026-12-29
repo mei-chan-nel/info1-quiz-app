@@ -150,3 +150,83 @@ test("full real network has five valid directed neighbors and sparse computation
   close([...propagatedWeights.values()].reduce((sum, weight) => sum + weight, 0), ids.length);
   assert.equal(weights.size, ids.length);
 });
+
+test("quantile weakness selection partitions only positive-weight candidates easy-to-hard", () => {
+  const questions = ["zero-hi", "easy", "mid", "hard", "zero-lo"].map((id) => ({ id, field_ids: ["field"] }));
+  const weights = new Map([["zero-hi", 0], ["easy", 1], ["mid", 1], ["hard", 1], ["zero-lo", 0]]);
+  const accuracy = new Map([["zero-hi", 100], ["easy", 90], ["mid", 60], ["hard", 30], ["zero-lo", 10]]);
+  const selected = selectWeaknessQuestionSet({
+    questions,
+    count: 3,
+    weights,
+    getAccuracy: (question) => accuracy.get(question.id),
+    random: () => 0,
+  });
+  assert.deepEqual(selected.map((question) => question.id), ["easy", "mid", "hard"]);
+});
+
+test("quantile weakness selection honors weakness weights inside each accuracy bucket", () => {
+  const questions = ["e1", "e2", "h1", "h2"].map((id) => ({ id, field_ids: ["field"] }));
+  const weights = new Map([["e1", 1], ["e2", 3], ["h1", 3], ["h2", 1]]);
+  const accuracy = new Map([["e1", 90], ["e2", 80], ["h1", 40], ["h2", 30]]);
+  const tally = { first: { e1: 0, e2: 0 }, second: { h1: 0, h2: 0 } };
+  for (let i = 0; i < 100; i += 1) {
+    const r = (i + 0.5) / 100;
+    const [first, second] = selectWeaknessQuestionSet({
+      questions,
+      count: 2,
+      weights,
+      getAccuracy: (question) => accuracy.get(question.id),
+      random: () => r,
+    });
+    tally.first[first.id] += 1;
+    tally.second[second.id] += 1;
+  }
+  assert.deepEqual(tally, { first: { e1: 25, e2: 75 }, second: { h1: 75, h2: 25 } });
+});
+
+test("quantile weakness selection handles short pools, ties, and omitted getAccuracy fallback", () => {
+  const questions = ["a", "b", "c", "d"].map((id) => ({ id, field_ids: ["field"] }));
+  const weights = new Map([["a", 1], ["b", 1], ["c", 1], ["d", 1]]);
+  const accuracy = new Map([["a", 75], ["b", 75], ["c", 75], ["d", 50]]);
+
+  // positive.length <= count returns all positive candidates sorted easy-to-hard
+  const all = selectWeaknessQuestionSet({
+    questions,
+    count: 10,
+    weights,
+    getAccuracy: (question) => accuracy.get(question.id),
+    random: () => 0,
+  });
+  assert.equal(all.length, 4);
+  assert.equal(new Set(all.map((q) => q.id)).size, 4);
+  assert.equal(all[3].id, "d");
+
+  // tie shuffling produces different orderings across RNG seeds while preserving accuracy order
+  const seenFirst = new Set();
+  for (let seed = 0; seed < 20; seed += 1) {
+    let step = 0;
+    const picked = selectWeaknessQuestionSet({
+      questions,
+      count: 4,
+      weights,
+      getAccuracy: (question) => accuracy.get(question.id),
+      random: () => {
+        step += 1;
+        return ((seed * 7 + step * 3) % 19) / 19;
+      },
+    });
+    assert.equal(picked[3].id, "d");
+    seenFirst.add(picked[0].id);
+  }
+  assert.ok(seenFirst.size > 1);
+
+  // omitted getAccuracy keeps legacy unpartitioned weighted pick behavior
+  const legacy = selectWeaknessQuestionSet({
+    questions,
+    count: 2,
+    weights: new Map([["a", 1], ["b", 1], ["c", 1], ["d", 1]]),
+    random: () => 0,
+  });
+  assert.deepEqual(legacy.map((q) => q.id), ["a", "b"]);
+});

@@ -1,4 +1,4 @@
-import { weightedPickOne } from "./question-selection.js";
+import { partitionQuestionsByAccuracyQuantiles, weightedPickOne } from "./question-selection.js?v=2026122901";
 
 export const WEAKNESS_SELECTION_CONFIG = Object.freeze({
   UNLOCK_COUNT: 5,
@@ -91,6 +91,7 @@ export function selectWeaknessQuestionSet({
   questions,
   count,
   weights,
+  getAccuracy = null,
   random = Math.random,
 }) {
   const candidates = [...new Map((questions || []).filter((question) => question?.id)
@@ -100,8 +101,31 @@ export function selectWeaknessQuestionSet({
     const weight = weights.get(String(question.id));
     return Number.isFinite(weight) && weight > 0;
   });
+  const effectiveCount = Math.min(selectionCount, positive.length);
+  if (!effectiveCount) {
+    return [];
+  }
+  if (typeof getAccuracy === "function") {
+    const buckets = partitionQuestionsByAccuracyQuantiles({
+      questions: positive,
+      count: effectiveCount,
+      getAccuracy,
+      random,
+    });
+    const selected = [];
+    for (const bucket of buckets) {
+      const question = weightedPickOne(bucket, {
+        getWeight: (candidate) => weights.get(String(candidate.id)),
+        random,
+      });
+      if (question) {
+        selected.push(question);
+      }
+    }
+    return selected;
+  }
   const selected = [];
-  while (selected.length < selectionCount && positive.length) {
+  while (selected.length < effectiveCount && positive.length) {
     const question = weightedPickOne(positive, {
       getWeight: (candidate) => weights.get(String(candidate.id)),
       random,

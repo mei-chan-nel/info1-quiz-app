@@ -237,6 +237,60 @@ export function buildQuestionSelectionWeights({
   return { fieldMedians, weights };
 }
 
+export function partitionQuestionsByAccuracyQuantiles({
+  questions,
+  count,
+  getAccuracy,
+  random = Math.random,
+}) {
+  const candidates = Array.from(questions || []);
+  const bucketCount = Math.min(
+    Math.max(0, Math.floor(Number(count) || 0)),
+    candidates.length,
+  );
+  if (!bucketCount || typeof getAccuracy !== "function") {
+    return [];
+  }
+  const entries = candidates.map((question) => {
+    const raw = Number(getAccuracy(question));
+    return {
+      question,
+      id: getQuestionId(question),
+      accuracy: Number.isFinite(raw) ? raw : Number.NEGATIVE_INFINITY,
+    };
+  });
+  entries.sort((left, right) => {
+    if (left.accuracy !== right.accuracy) {
+      return right.accuracy - left.accuracy;
+    }
+    return compareIds(left.id, right.id);
+  });
+  for (let runStart = 0; runStart < entries.length;) {
+    let runEnd = runStart + 1;
+    while (
+      runEnd < entries.length
+      && entries[runEnd].accuracy === entries[runStart].accuracy
+    ) {
+      runEnd += 1;
+    }
+    if (runEnd - runStart > 1) {
+      for (let index = runEnd - 1; index > runStart; index -= 1) {
+        const swapIndex =
+          runStart + Math.floor(normalizeRandomValue(random()) * (index - runStart + 1));
+        [entries[index], entries[swapIndex]] = [entries[swapIndex], entries[index]];
+      }
+    }
+    runStart = runEnd;
+  }
+  const buckets = [];
+  for (let index = 0; index < bucketCount; index += 1) {
+    const start = Math.floor((index * entries.length) / bucketCount);
+    const end = Math.floor(((index + 1) * entries.length) / bucketCount);
+    buckets.push(entries.slice(start, end).map((entry) => entry.question));
+  }
+  return buckets;
+}
+
 export function selectWeightedQuestionSet({
   questions,
   count,
@@ -245,6 +299,7 @@ export function selectWeightedQuestionSet({
   attemptCounts = new Map(),
   attemptStatsAvailable = false,
   getAnsweredAt = () => null,
+  getAccuracy = null,
   now = Date.now(),
   random = Math.random,
   onWarning = () => {},
@@ -276,6 +331,46 @@ export function selectWeightedQuestionSet({
     recentQuestionIds,
     config,
   });
+  if (typeof getAccuracy === "function") {
+    const buckets = partitionQuestionsByAccuracyQuantiles({
+      questions: candidates,
+      count: selectionCount,
+      getAccuracy,
+      random,
+    });
+    const fieldOrderKeys = [...groups.keys()];
+    const selectedQuestions = [];
+    for (const bucket of buckets) {
+      const bucketGroups = new Map(fieldOrderKeys.map((fieldId) => [fieldId, []]));
+      for (const question of bucket) {
+        const fieldId = fieldByQuestionId.get(getQuestionId(question));
+        if (!bucketGroups.has(fieldId)) {
+          bucketGroups.set(fieldId, []);
+        }
+        bucketGroups.get(fieldId).push(question);
+      }
+      const remainingFields = [...bucketGroups].filter(([, remaining]) => remaining.length > 0);
+      if (!remainingFields.length) {
+        continue;
+      }
+      const selectedField = weightedPickOne(remainingFields, {
+        getWeight: ([, remaining]) => remaining.length,
+        random,
+      });
+      const remainingQuestions = selectedField?.[1];
+      if (!remainingQuestions?.length) {
+        continue;
+      }
+      const selectedQuestion = weightedPickOne(remainingQuestions, {
+        getWeight: (question) => weights.get(getQuestionId(question))?.finalWeight ?? 1,
+        random,
+      });
+      if (selectedQuestion) {
+        selectedQuestions.push(selectedQuestion);
+      }
+    }
+    return selectedQuestions;
+  }
   const selectedQuestions = [];
   while (selectedQuestions.length < selectionCount) {
     const remainingFields = [...groups].filter(([, remaining]) => remaining.length > 0);

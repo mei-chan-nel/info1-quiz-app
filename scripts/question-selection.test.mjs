@@ -9,6 +9,7 @@ import {
   getRecentAnsweredQuestionIds,
   groupQuestionsBySelectionField,
   medianOfPositiveValues,
+  partitionQuestionsByAccuracyQuantiles,
   selectWeightedQuestionSet,
   weightedPickOne,
 } from "../app/question-selection.js";
@@ -272,6 +273,229 @@ test("旧fieldsは抽選用分野の判定に使用しない", () => {
     "a",
   );
   assert.equal(warnings.length, 1);
+});
+
+test("partitionQuestionsByAccuracyQuantiles distributes remainders evenly in descending order", () => {
+  const questions = Array.from({ length: 7 }, (_, index) => question(`q${index}`, "a"));
+  const accuracy = new Map(questions.map((item, index) => [item.id, (7 - index) * 10]));
+  const buckets = partitionQuestionsByAccuracyQuantiles({
+    questions: [...questions].reverse(),
+    count: 5,
+    getAccuracy: (item) => accuracy.get(item.id),
+    random: () => 0,
+  });
+  assert.deepEqual(buckets.map((bucket) => bucket.length), [1, 1, 2, 1, 2]);
+  assert.deepEqual(
+    buckets.map((bucket) => bucket.map((item) => item.id)),
+    [["q0"], ["q1"], ["q2", "q3"], ["q4"], ["q5", "q6"]],
+  );
+});
+
+test("partitionQuestionsByAccuracyQuantiles handles M <= count, count=1, count=0, and tie shuffling", () => {
+  const questions = [question("a", "a"), question("b", "a"), question("c", "a"), question("d", "a")];
+  const accuracy = new Map([["a", 75], ["b", 75], ["c", 75], ["d", 50]]);
+
+  assert.deepEqual(
+    partitionQuestionsByAccuracyQuantiles({ questions, count: 0, getAccuracy: (item) => accuracy.get(item.id) }),
+    [],
+  );
+  assert.deepEqual(
+    partitionQuestionsByAccuracyQuantiles({ questions, count: 1, getAccuracy: (item) => accuracy.get(item.id), random: () => 0 })
+      .map((bucket) => bucket.length),
+    [4],
+  );
+  const full = partitionQuestionsByAccuracyQuantiles({
+    questions,
+    count: 10,
+    getAccuracy: (item) => accuracy.get(item.id),
+    random: () => 0,
+  });
+  assert.equal(full.length, 4);
+  assert.deepEqual(full[3].map((item) => item.id), ["d"]);
+
+  const seenFirst = new Set();
+  for (let seed = 0; seed < 20; seed += 1) {
+    let step = 0;
+    const buckets = partitionQuestionsByAccuracyQuantiles({
+      questions,
+      count: 4,
+      getAccuracy: (item) => accuracy.get(item.id),
+      random: () => {
+        step += 1;
+        return ((seed * 7 + step * 3) % 19) / 19;
+      },
+    });
+    assert.equal(buckets[3][0].id, "d");
+    seenFirst.add(buckets[0][0].id);
+  }
+  assert.ok(seenFirst.size > 1);
+});
+
+test("selectWeightedQuestionSet with getAccuracy picks one question per quantile easy-to-hard using exact rates", () => {
+  const questions = [
+    question("hard", "a"),
+    question("mid_lo", "a"),
+    question("mid_hi", "a"),
+    question("easy", "a"),
+  ];
+  const accuracy = new Map([
+    ["easy", 90],
+    ["mid_hi", 66.8],
+    ["mid_lo", 66.6],
+    ["hard", 30],
+  ]);
+  const selected = selectWeightedQuestionSet({
+    questions,
+    count: 4,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+    getAccuracy: (item) => accuracy.get(item.id),
+    random: () => 0,
+  });
+  assert.deepEqual(selected.map((item) => item.id), ["easy", "mid_hi", "mid_lo", "hard"]);
+});
+
+test("selectWeightedQuestionSet with getAccuracy computes fieldMedians and recentQuestionIds on the whole pool", () => {
+  const now = Date.UTC(2026, 11, 29);
+  const questions = [
+    question("e_unseen", "a"),
+    question("e_frequent", "a"),
+    question("h_recent", "a"),
+    ...Array.from({ length: 7 }, (_, index) => question(`h_old_${index}`, "a")),
+  ];
+  // Bucket 0 (top 5): e_unseen (95%), e_frequent (94%), h_old_0..2 (80..78)
+  // Bucket 1 (bottom 5): h_recent (20%), h_old_3..6 (19..16)
+  // Whole pool size = 10 -> ceil(10 * 0.10) = 1 recent question (h_recent is most recent).
+  // Under per-bucket calculation, e_frequent (answered 5 days ago) would be penalized as recent in bucket 0.
+  const accuracy = new Map([
+    ["e_unseen", 95],
+    ["e_frequent", 94],
+    ["h_old_0", 80],
+    ["h_old_1", 79],
+    ["h_old_2", 78],
+    ["h_old_3", 19],
+    ["h_old_4", 18],
+    ["h_old_5", 17],
+    ["h_old_6", 16],
+    ["h_recent", 20],
+  ]);
+  const attemptCounts = new Map([
+    ["e_unseen", 0],
+    ["e_frequent", 100],
+    ["h_old_0", 0],
+    ["h_old_1", 0],
+    ["h_old_2", 0],
+    ["h_old_3", 100],
+    ["h_old_4", 100],
+    ["h_old_5", 100],
+    ["h_old_6", 100],
+    ["h_recent", 100],
+  ]);
+  const answeredAt = new Map([
+    ["e_frequent", now - 5 * DAY],
+    ["h_recent", now - 1 * DAY],
+  ]);
+
+  const bucket0 = questions.slice(0, 5);
+  const { fieldByQuestionId } = groupQuestionsBySelectionField({
+    questions,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+  });
+  const wholeRecent = getRecentAnsweredQuestionIds({
+    questions,
+    getAnsweredAt: (item) => answeredAt.get(item.id) ?? null,
+    now,
+  });
+  assert.deepEqual([...wholeRecent], ["h_recent"]);
+
+  const { weights: wholeWeights } = buildQuestionSelectionWeights({
+    questions,
+    fieldByQuestionId,
+    attemptCounts,
+    attemptStatsAvailable: true,
+    recentQuestionIds: wholeRecent,
+  });
+  const bucket0Order = ["e_unseen", "e_frequent", "h_old_0", "h_old_1", "h_old_2"];
+  const expectedTotal = bucket0Order.reduce((sum, id) => sum + wholeWeights.get(id).finalWeight, 0);
+  const targetThreshold = wholeWeights.get("e_unseen").finalWeight / expectedTotal;
+
+  // Pick a random value right inside e_frequent's interval under whole-pool weights.
+  // With per-bucket weights, e_frequent would get recentWeight=0.25 and a much smaller interval.
+  const probe = targetThreshold + 0.05;
+  const [firstPicked] = selectWeightedQuestionSet({
+    questions,
+    count: 2,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+    attemptCounts,
+    attemptStatsAvailable: true,
+    getAnsweredAt: (item) => answeredAt.get(item.id) ?? null,
+    getAccuracy: (item) => accuracy.get(item.id),
+    now,
+    random: sequenceRandom([0, probe, 0, 0]),
+  });
+  assert.equal(firstPicked.id, "e_frequent");
+  assert.ok(bucket0.length === 5);
+});
+
+test("selectWeightedQuestionSet with getAccuracy respects bucket field counts, avoids duplicates, and falls back when omitted", () => {
+  const questions = [
+    question("e_a", "a"),
+    question("e_b1", "b"),
+    question("e_b2", "b"),
+    question("e_b3", "b"),
+    question("h_a1", "a"),
+    question("h_a2", "a"),
+    question("h_a3", "a"),
+    question("h_b", "b"),
+  ];
+  const accuracy = new Map([
+    ["e_a", 95],
+    ["e_b1", 94],
+    ["e_b2", 93],
+    ["e_b3", 92],
+    ["h_a1", 30],
+    ["h_a2", 29],
+    ["h_a3", 28],
+    ["h_b", 27],
+  ]);
+
+  // Bucket 0 has 1 'a' and 3 'b'; random 0.40 picks 'b'.
+  // Bucket 1 has 3 'a' and 1 'b'; random 0.40 picks 'a'.
+  const picked = selectWeightedQuestionSet({
+    questions,
+    count: 2,
+    selectedFieldIds: ["a", "b"],
+    fieldOrder: FIELD_ORDER,
+    getAccuracy: (item) => accuracy.get(item.id),
+    random: sequenceRandom([0.40, 0, 0.40, 0]),
+  });
+  assert.equal(picked[0].field_ids[0], "b");
+  assert.equal(picked[1].field_ids[0], "a");
+
+  // Asking for more than M returns all M without duplicates
+  const all = selectWeightedQuestionSet({
+    questions,
+    count: 50,
+    selectedFieldIds: ["a", "b"],
+    fieldOrder: FIELD_ORDER,
+    getAccuracy: (item) => accuracy.get(item.id),
+    random: () => 0,
+  });
+  assert.equal(all.length, questions.length);
+  assert.equal(new Set(all.map((item) => item.id)).size, questions.length);
+
+  // Omitted getAccuracy keeps unpartitioned selection (random=0 picks first field 'a' first)
+  const fallback = selectWeightedQuestionSet({
+    questions,
+    count: 2,
+    selectedFieldIds: ["a", "b"],
+    fieldOrder: FIELD_ORDER,
+    random: () => 0,
+  });
+  assert.equal(fallback[0].id, "e_a");
+  assert.equal(fallback[1].id, "h_a1");
 });
 
 function question(id, fieldId) {

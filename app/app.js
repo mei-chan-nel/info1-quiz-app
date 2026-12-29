@@ -1,7 +1,7 @@
 import {
   QUESTION_SELECTION_CONFIG,
   selectWeightedQuestionSet,
-} from "./question-selection.js";
+} from "./question-selection.js?v=2026122901";
 import {
   buildExplanation,
   createQuestionView,
@@ -14,7 +14,7 @@ import {
   buildWeaknessWeights,
   isWeaknessUnlocked,
   selectWeaknessQuestionSet,
-} from "./weakness-selection.js?v=2026110307";
+} from "./weakness-selection.js?v=2026122901";
 import {
   ACCURACY_MAX,
   ACCURACY_MIN,
@@ -24,11 +24,12 @@ import {
   computeAccuracyBubblePositions,
   formatAccuracyRangeShare,
   getEffectiveQuestionAccuracy,
+  getEffectiveQuestionAccuracyExact,
   isAccuracyFilterActive,
   matchesAccuracyStats,
   normalizeAccuracyRange,
   snapAccuracyValue,
-} from "./accuracy-filter.js?v=2026122403";
+} from "./accuracy-filter.js?v=2026122901";
 import {
   SIMILAR_QUESTION_COUNT,
   SIMILAR_RETURN_MAX_AGE_MS,
@@ -1392,14 +1393,18 @@ function startSelectedSession(weaknessWeights = null) {
   const selectionCount = Math.min(state.setSize, pool.length);
   let selectedQuestions;
   try {
+    const statsReady = state.questionAttemptStatsStatus === "success";
     const options = {
       questions: pool,
       count: selectionCount,
       selectedFieldIds: getSelectedFields().map((definition) => definition.id),
       fieldOrder: FIELD_DEFINITIONS.map((definition) => definition.id),
       attemptCounts: state.questionAttemptCounts,
-      attemptStatsAvailable: state.questionAttemptStatsStatus === "success",
+      attemptStatsAvailable: statsReady,
       getAnsweredAt: (question) => learningRecord.getQuestion(question.id).answeredAt,
+      getAccuracy: statsReady
+        ? (question) => getEffectiveQuestionAccuracyExact(state.questionStats.get(String(question.id)))
+        : null,
       onWarning: (message) => console.warn(message),
     };
     selectedQuestions = weaknessWeights
