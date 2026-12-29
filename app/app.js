@@ -1,7 +1,8 @@
 import {
   QUESTION_SELECTION_CONFIG,
+  calculateQuantileExponent,
   selectWeightedQuestionSet,
-} from "./question-selection.js?v=2026122902";
+} from "./question-selection.js?v=2026122903";
 import {
   buildExplanation,
   createQuestionView,
@@ -14,7 +15,7 @@ import {
   buildWeaknessWeights,
   isWeaknessUnlocked,
   selectWeaknessQuestionSet,
-} from "./weakness-selection.js?v=2026122902";
+} from "./weakness-selection.js?v=2026122903";
 import {
   ACCURACY_MAX,
   ACCURACY_MIN,
@@ -29,7 +30,7 @@ import {
   matchesAccuracyStats,
   normalizeAccuracyRange,
   snapAccuracyValue,
-} from "./accuracy-filter.js?v=2026122901";
+} from "./accuracy-filter.js?v=2026122903";
 import {
   SIMILAR_QUESTION_COUNT,
   SIMILAR_RETURN_MAX_AGE_MS,
@@ -439,7 +440,10 @@ async function loadQuestionData() {
     state.questionDataStatus = "ready";
     lastQuestionDataRefreshAt = window.StudyAtlasQuestionData.checkedAt || Date.now();
     if (!readerFrame) {
-      if (!startView.hidden && !state.challengeRequested) void loadQuestionAttemptCounts();
+      if (!startView.hidden && !state.challengeRequested) {
+        void loadQuestionAttemptCounts();
+        void loadSimilarQuestions().catch(() => null);
+      }
       if (!startView.hidden) updateStartControls();
     }
     if (state.challengeRequested) {
@@ -1394,6 +1398,13 @@ function startSelectedSession(weaknessWeights = null) {
   let selectedQuestions;
   try {
     const statsReady = state.questionAttemptStatsStatus === "success";
+    const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
+    const similarData = similarQuestionsLoader.getCachedData();
+    const quantileExponent = calculateQuantileExponent({
+      userAttempts: learningSummary.attempts,
+      userCorrect: learningSummary.correct,
+      accuracyFilterActive: isAccuracyFilterActive(getAccuracyRange()),
+    });
     const options = {
       questions: pool,
       count: selectionCount,
@@ -1402,6 +1413,11 @@ function startSelectedSession(weaknessWeights = null) {
       attemptCounts: state.questionAttemptCounts,
       attemptStatsAvailable: statsReady,
       getAnsweredAt: (question) => learningRecord.getQuestion(question.id).answeredAt,
+      getUserRecord: (question) => learningRecord.getQuestion(question.id),
+      wrongQuestionIds: learningSummary.wrongQuestionIds,
+      similarData,
+      limitCalculation: getCalcModeValue() === "all",
+      quantileExponent,
       getAccuracy: statsReady
         ? (question) => getEffectiveQuestionAccuracyExact(state.questionStats.get(String(question.id)))
         : null,
@@ -3030,6 +3046,44 @@ function paintSummaryRecommendationCard(candidate) {
   prewarmSummaryRecommendation(candidate);
 }
 
+function selectRecommendedQuestionSet(pool, count, { limitCalculation = true } = {}) {
+  const targetCount = Math.min(Math.max(0, Math.floor(Number(count) || 0)), pool.length);
+  if (!targetCount) {
+    return [];
+  }
+  const statsReady = state.questionAttemptStatsStatus === "success";
+  const allFieldIds = FIELD_DEFINITIONS.map((definition) => definition.id);
+  const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
+  const similarData = similarQuestionsLoader.getCachedData();
+  try {
+    const selectedQuestions = selectWeightedQuestionSet({
+      questions: pool,
+      count: targetCount,
+      selectedFieldIds: allFieldIds,
+      fieldOrder: allFieldIds,
+      attemptCounts: state.questionAttemptCounts,
+      attemptStatsAvailable: statsReady,
+      getAnsweredAt: (question) => learningRecord.getQuestion(question.id).answeredAt,
+      getUserRecord: (question) => learningRecord.getQuestion(question.id),
+      wrongQuestionIds: learningSummary.wrongQuestionIds,
+      similarData,
+      limitCalculation,
+      quantileExponent: 1,
+      getAccuracy: statsReady
+        ? (question) => getEffectiveQuestionAccuracyExact(state.questionStats.get(String(question.id)))
+        : null,
+      onWarning: (message) => console.warn(message),
+    });
+    if (selectedQuestions.length !== targetCount) {
+      throw new Error(`Selected ${selectedQuestions.length} of ${targetCount} recommended questions`);
+    }
+    return selectedQuestions;
+  } catch (error) {
+    console.error("おすすめ問題の抽選に失敗したため、単純ランダム抽選へ戻します。", error);
+    return pickRandomSet(pool, targetCount);
+  }
+}
+
 function startRecommendedWrongSession() {
   detachSummaryReader();
   const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
@@ -3039,7 +3093,9 @@ function startRecommendedWrongSession() {
     showStart();
     return;
   }
-  const selectedQuestions = pickRandomSet(wrongPool, Math.min(5, wrongPool.length));
+  const selectedQuestions = selectRecommendedQuestionSet(wrongPool, Math.min(5, wrongPool.length), {
+    limitCalculation: true,
+  });
   completeSummaryExit();
   beginSession(selectedQuestions, { sessionMode: "standard" });
 }
@@ -3068,10 +3124,17 @@ async function startRecommendedWeaknessSession(button = null) {
       showStart();
       return false;
     }
+    const statsReady = state.questionAttemptStatsStatus === "success";
     const selectedQuestions = selectWeaknessQuestionSet({
       questions: weaknessPool,
       count: Math.min(5, weaknessPool.length),
       weights: weaknessWeights,
+      similarData,
+      limitCalculation: true,
+      quantileExponent: 1,
+      getAccuracy: statsReady
+        ? (question) => getEffectiveQuestionAccuracyExact(state.questionStats.get(String(question.id)))
+        : null,
     });
     if (!selectedQuestions.length) {
       detachSummaryReader();
@@ -3100,7 +3163,9 @@ function startRecommendedSavedSession() {
     showStart();
     return false;
   }
-  const selectedQuestions = pickRandomSet(savedPool, Math.min(5, savedPool.length));
+  const selectedQuestions = selectRecommendedQuestionSet(savedPool, Math.min(5, savedPool.length), {
+    limitCalculation: true,
+  });
   completeSummaryExit();
   return beginSession(selectedQuestions, { sessionMode: "standard" });
 }
@@ -3115,7 +3180,9 @@ function startRecommendedCalcSession() {
     showStart();
     return false;
   }
-  const selectedQuestions = pickRandomSet(calcPool, Math.min(5, calcPool.length));
+  const selectedQuestions = selectRecommendedQuestionSet(calcPool, Math.min(5, calcPool.length), {
+    limitCalculation: false,
+  });
   completeSummaryExit();
   return beginSession(selectedQuestions, { sessionMode: "standard" });
 }
@@ -3146,7 +3213,9 @@ async function startRecommendedHardSession(button = null) {
       showStart();
       return false;
     }
-    const selectedQuestions = pickRandomSet(hardPool, Math.min(5, hardPool.length));
+    const selectedQuestions = selectRecommendedQuestionSet(hardPool, Math.min(5, hardPool.length), {
+      limitCalculation: true,
+    });
     detachSummaryReader();
     completeSummaryExit();
     return beginSession(selectedQuestions, { sessionMode: "standard" });

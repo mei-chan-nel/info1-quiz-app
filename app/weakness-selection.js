@@ -1,8 +1,12 @@
 import {
   QUESTION_SELECTION_CONFIG,
+  addSessionSimilarNeighbors,
+  createCalculationLimiter,
+  filterCandidatesByCalculationLimit,
+  isCalculationQuestion,
   partitionQuestionsByAccuracyQuantiles,
   weightedPickOne,
-} from "./question-selection.js?v=2026122902";
+} from "./question-selection.js?v=2026122903";
 
 export const WEAKNESS_SELECTION_CONFIG = Object.freeze({
   UNLOCK_COUNT: 5,
@@ -96,6 +100,9 @@ export function selectWeaknessQuestionSet({
   count,
   weights,
   getAccuracy = null,
+  similarData = null,
+  limitCalculation = false,
+  quantileExponent = 1,
   random = Math.random,
 }) {
   const candidates = [...new Map((questions || []).filter((question) => question?.id)
@@ -109,6 +116,45 @@ export function selectWeaknessQuestionSet({
   if (!effectiveCount) {
     return [];
   }
+  const calcLimiter = createCalculationLimiter({
+    questions: positive,
+    selectionCount: effectiveCount,
+    limitCalculation,
+  });
+  const sessionSimilarIds = new Set();
+  const similarPenalty = QUESTION_SELECTION_CONFIG.SESSION_SIMILAR_PENALTY_WEIGHT;
+  let lastWasCalc = false;
+  let calcPickedCount = 0;
+
+  const pickOne = (pool) => {
+    const activePool = filterCandidatesByCalculationLimit(pool, {
+      limiter: calcLimiter,
+      lastWasCalc,
+      calcPickedCount,
+    });
+    const question = weightedPickOne(activePool, {
+      getWeight: (candidate) => {
+        const id = String(candidate.id);
+        const base = weights.get(id);
+        return sessionSimilarIds.has(id) ? base * similarPenalty : base;
+      },
+      random,
+    });
+    if (question) {
+      lastWasCalc = isCalculationQuestion(question);
+      if (lastWasCalc) {
+        calcPickedCount += 1;
+      }
+      addSessionSimilarNeighbors(
+        sessionSimilarIds,
+        question.id,
+        similarData,
+        QUESTION_SELECTION_CONFIG.SIMILAR_NEIGHBOR_LIMIT,
+      );
+    }
+    return question;
+  };
+
   if (typeof getAccuracy === "function") {
     const maxBuckets = Math.max(
       1,
@@ -126,14 +172,12 @@ export function selectWeaknessQuestionSet({
         questions: remaining,
         count: roundCount,
         getAccuracy,
+        quantileExponent,
         random,
       });
       const pickedIds = new Set();
       for (const bucket of buckets) {
-        const question = weightedPickOne(bucket, {
-          getWeight: (candidate) => weights.get(String(candidate.id)),
-          random,
-        });
+        const question = pickOne(bucket);
         if (question) {
           selected.push(question);
           pickedIds.add(String(question.id));
@@ -148,10 +192,10 @@ export function selectWeaknessQuestionSet({
   }
   const selected = [];
   while (selected.length < effectiveCount && positive.length) {
-    const question = weightedPickOne(positive, {
-      getWeight: (candidate) => weights.get(String(candidate.id)),
-      random,
-    });
+    const question = pickOne(positive);
+    if (!question) {
+      break;
+    }
     selected.push(question);
     positive.splice(positive.indexOf(question), 1);
   }

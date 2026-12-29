@@ -889,7 +889,11 @@ test("startRecommendedSavedSession, startRecommendedCalcSession, and startRecomm
   const hardMatch = appSource.match(/async function startRecommendedHardSession\([\s\S]*?(?=\nasync function openRecommendationInReader\()/);
   assert.ok(savedMatch && calcMatch && hardMatch, "All three starter functions should exist");
 
-  const pickRandomSet = (pool, count) => pool.slice(0, count);
+  const selectCalls = [];
+  const selectRecommendedQuestionSet = (pool, count, options = {}) => {
+    selectCalls.push({ pool, count, options });
+    return pool.slice(0, count);
+  };
 
   // saved_review
   {
@@ -899,18 +903,19 @@ test("startRecommendedSavedSession, startRecommendedCalcSession, and startRecomm
     let shownStart = 0;
     const savedFn = new Function(
       "state", "FIELD_DEFINITIONS", "learningRecord", "detachSummaryReader",
-      "pickRandomSet", "completeSummaryExit", "beginSession", "showStart",
+      "selectRecommendedQuestionSet", "completeSummaryExit", "beginSession", "showStart",
       `${savedMatch[0]}\nreturn startRecommendedSavedSession;`,
     )(
       { allQuestions }, [],
       { summarize: () => ({ checkedQuestionIds: checkedIds }) },
-      () => {}, pickRandomSet, () => {},
+      () => {}, selectRecommendedQuestionSet, () => {},
       (selected, opts) => { began.push({ selected, opts }); return true; },
       () => { shownStart += 1; },
     );
     assert.equal(savedFn(), true);
     assert.deepEqual(began[0].selected.map((q) => q.id), ["s1", "s2", "s3", "s4", "s5"]);
     assert.deepEqual(began[0].opts, { sessionMode: "standard" });
+    assert.equal(selectCalls.at(-1).options.limitCalculation, true);
     checkedIds = [];
     assert.equal(savedFn(), false);
     assert.equal(shownStart, 1);
@@ -930,32 +935,33 @@ test("startRecommendedSavedSession, startRecommendedCalcSession, and startRecomm
     let began = [];
     const calcFn = new Function(
       "state", "learningRecord", "detachSummaryReader",
-      "pickRandomSet", "completeSummaryExit", "beginSession", "showStart",
+      "selectRecommendedQuestionSet", "completeSummaryExit", "beginSession", "showStart",
       `${calcMatch[0]}\nreturn startRecommendedCalcSession;`,
     )(
       { allQuestions },
       { getQuestion: (id) => ({ attempts: id === "c_done" ? 1 : 0 }) },
-      () => {}, pickRandomSet, () => {},
+      () => {}, selectRecommendedQuestionSet, () => {},
       (selected, opts) => { began.push({ selected, opts }); return true; },
       () => {},
     );
     assert.equal(calcFn(), true);
     assert.deepEqual(began[0].selected.map((q) => q.id), ["c1", "c2", "c3", "c4", "c5"]);
     assert.deepEqual(began[0].opts, { sessionMode: "standard" });
+    assert.equal(selectCalls.at(-1).options.limitCalculation, false);
   }
 
-  // hard_challenge
+  // hard_challenge (Bayesian prior 75%, strength 10)
   {
     const allQuestions = ["h1", "h2", "h3", "h4", "h5", "h_done", "easy", "low_att"].map((id) => ({ id }));
     const stats = new Map([
-      ["h1", { attempts: 30, correct: 10 }],      // 33%
-      ["h2", { attempts: 20, correct: 10 }],      // 50% (included)
-      ["h3", { attempts: 25, correct: 8 }],       // 32%
-      ["h4", { attempts: 40, correct: 15 }],      // 38%
-      ["h5", { attempts: 50, correct: 25 }],      // 50% (included)
-      ["h_done", { attempts: 20, correct: 2 }],   // 10% but answered
-      ["easy", { attempts: 20, correct: 11 }],    // 55% (excluded)
-      ["low_att", { attempts: 5, correct: 0 }],   // <20 attempts -> fallback 75% (excluded)
+      ["h1", { attempts: 30, correct: 10 }],      // 44%
+      ["h2", { attempts: 20, correct: 5 }],       // 42%
+      ["h3", { attempts: 25, correct: 8 }],       // 44%
+      ["h4", { attempts: 40, correct: 15 }],      // 45%
+      ["h5", { attempts: 50, correct: 20 }],      // 46%
+      ["h_done", { attempts: 20, correct: 2 }],   // 32% but answered
+      ["easy", { attempts: 20, correct: 15 }],    // 75% (excluded)
+      ["low_att", { attempts: 2, correct: 0 }],   // 63% (excluded)
     ]);
     let resolveLoad;
     let loadCount = 0;
@@ -975,7 +981,7 @@ test("startRecommendedSavedSession, startRecommendedCalcSession, and startRecomm
     const hardFn = new Function(
       "state", "summaryView", "loadQuestionAttemptCounts", "learningRecord",
       "getEffectiveQuestionAccuracy", "HARD_QUESTION_MAX_ACCURACY",
-      "detachSummaryReader", "pickRandomSet", "completeSummaryExit",
+      "detachSummaryReader", "selectRecommendedQuestionSet", "completeSummaryExit",
       "beginSession", "showStart", "showSimilarMessage", "console",
       `${hardMatch[0]}\nreturn startRecommendedHardSession;`,
     )(
@@ -988,7 +994,7 @@ test("startRecommendedSavedSession, startRecommendedCalcSession, and startRecomm
       },
       { getQuestion: (id) => ({ attempts: id === "h_done" ? 1 : 0 }) },
       getEffectiveQuestionAccuracy, HARD_QUESTION_MAX_ACCURACY,
-      () => {}, pickRandomSet, () => {},
+      () => {}, selectRecommendedQuestionSet, () => {},
       (selected, opts) => { began.push({ selected, opts }); return true; },
       () => {}, () => { messages += 1; }, { error() {} },
     );
@@ -1023,6 +1029,7 @@ test("startRecommendedSavedSession, startRecommendedCalcSession, and startRecomm
     assert.equal(await okPromise, true);
     assert.deepEqual(began[0].selected.map((q) => q.id), ["h1", "h2", "h3", "h4", "h5"]);
     assert.deepEqual(began[0].opts, { sessionMode: "standard" });
+    assert.equal(selectCalls.at(-1).options.limitCalculation, true);
     assert.equal(state.sessionStarting, false);
     assert.equal(button.disabled, false);
   }

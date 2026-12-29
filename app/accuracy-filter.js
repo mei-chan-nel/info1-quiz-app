@@ -4,6 +4,8 @@ export const ACCURACY_STEP = 5;
 export const ACCURACY_MIN_GAP = 5;
 export const LOW_ATTEMPT_THRESHOLD = 20;
 export const LOW_ATTEMPT_FALLBACK_RATE = 75;
+export const BAYESIAN_PRIOR_RATE = LOW_ATTEMPT_FALLBACK_RATE;
+export const BAYESIAN_PRIOR_STRENGTH = 10;
 
 export function snapAccuracyValue(value) {
   const num = Number(value);
@@ -42,14 +44,15 @@ export function getEffectiveQuestionAccuracyExact(statsRow) {
   if (
     !statsRow
     || !Number.isFinite(attempts)
-    || attempts < LOW_ATTEMPT_THRESHOLD
+    || attempts <= 0
     || !Number.isFinite(correct)
     || correct < 0
   ) {
-    return LOW_ATTEMPT_FALLBACK_RATE;
+    return BAYESIAN_PRIOR_RATE;
   }
   const clampedCorrect = Math.min(correct, attempts);
-  return (clampedCorrect / attempts) * 100;
+  const priorCorrect = BAYESIAN_PRIOR_STRENGTH * (BAYESIAN_PRIOR_RATE / 100);
+  return ((clampedCorrect + priorCorrect) / (attempts + BAYESIAN_PRIOR_STRENGTH)) * 100;
 }
 
 export function getEffectiveQuestionAccuracy(statsRow) {

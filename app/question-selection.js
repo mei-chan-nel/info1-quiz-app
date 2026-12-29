@@ -4,14 +4,24 @@ export const QUESTION_SELECTION_CONFIG = Object.freeze({
   ATTEMPT_WEIGHT_MAX: 1.75,
   RECENT_ANSWER_RATIO: 0.10,
   RECENT_ANSWER_WEIGHT: 0.25,
-  RECENT_ANSWER_VALID_DAYS: 7,
+  RECENT_ANSWER_VALID_DAYS: 30,
+  UNANSWERED_WEIGHT: 1.4,
+  WRONG_SIMILAR_BOOST_WEIGHT: 1.3,
+  SESSION_SIMILAR_PENALTY_WEIGHT: 0.15,
+  SIMILAR_NEIGHBOR_LIMIT: 5,
+  CALC_HIGH_RATIO_THRESHOLD: 0.40,
+  FIRST_VISITOR_MAX_ATTEMPTS: 15,
+  HEAVY_USER_MIN_ATTEMPTS: 50,
+  FIRST_VISITOR_QUANTILE_EXPONENT: 1.25,
+  ADAPTIVE_QUANTILE_BASELINE_ACCURACY: 75,
+  ADAPTIVE_QUANTILE_EXPONENT_MIN: 0.65,
+  ADAPTIVE_QUANTILE_EXPONENT_MAX: 1.50,
+  ADAPTIVE_QUANTILE_SLOPE: 0.025,
   QUESTION_STATS_BATCH_SIZE: 200,
   MAX_QUANTILE_BUCKETS: 10,
 });
 
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
-const RECENT_ANSWER_VALID_MS =
-  QUESTION_SELECTION_CONFIG.RECENT_ANSWER_VALID_DAYS * MILLISECONDS_PER_DAY;
 const DEFAULT_FALLBACK_FIELD = "__fallback__";
 
 export function medianOfPositiveValues(values) {
@@ -72,7 +82,11 @@ export function getRecentAnsweredQuestionIds({
   if (!Number.isFinite(currentTime) || typeof getAnsweredAt !== "function") {
     return new Set();
   }
-  const recentCandidates = [];
+  const validDays =
+    Number(config?.RECENT_ANSWER_VALID_DAYS)
+    || QUESTION_SELECTION_CONFIG.RECENT_ANSWER_VALID_DAYS;
+  const validMs = validDays * MILLISECONDS_PER_DAY;
+  const recentIds = new Set();
   for (const question of candidates) {
     const answeredAt = Number(getAnsweredAt(question));
     const answeredAge = currentTime - answeredAt;
@@ -80,25 +94,12 @@ export function getRecentAnsweredQuestionIds({
       Number.isFinite(answeredAt) &&
       answeredAt > 0 &&
       answeredAge >= 0 &&
-      answeredAge <= RECENT_ANSWER_VALID_MS
+      answeredAge <= validMs
     ) {
-      recentCandidates.push({
-        id: getQuestionId(question),
-        answeredAt,
-      });
+      recentIds.add(getQuestionId(question));
     }
   }
-  recentCandidates.sort((left, right) => {
-    if (left.answeredAt !== right.answeredAt) {
-      return right.answeredAt - left.answeredAt;
-    }
-    return compareIds(left.id, right.id);
-  });
-  const recentLimit = Math.min(
-    Math.ceil(config.RECENT_ANSWER_RATIO * candidates.length),
-    recentCandidates.length,
-  );
-  return new Set(recentCandidates.slice(0, recentLimit).map((item) => item.id));
+  return recentIds;
 }
 
 export function weightedPickOne(
@@ -186,12 +187,147 @@ export function groupQuestionsBySelectionField({
   return { groups, fieldByQuestionId };
 }
 
+export function getWrongSimilarQuestionIds({
+  wrongQuestionIds,
+  similarData,
+  neighborLimit = QUESTION_SELECTION_CONFIG.SIMILAR_NEIGHBOR_LIMIT,
+}) {
+  const wrongSet = new Set(Array.from(wrongQuestionIds || [], String).filter(Boolean));
+  const result = new Set();
+  if (!wrongSet.size || !similarData || typeof similarData !== "object") {
+    return result;
+  }
+  const limit = Math.max(0, Math.floor(Number(neighborLimit) || 0));
+  for (const wrongId of wrongSet) {
+    const top5 = similarData[wrongId]?.top5;
+    if (!Array.isArray(top5)) {
+      continue;
+    }
+    for (const rawNeighborId of top5.slice(0, limit)) {
+      const neighborId = String(rawNeighborId || "").trim();
+      if (neighborId && !wrongSet.has(neighborId)) {
+        result.add(neighborId);
+      }
+    }
+  }
+  return result;
+}
+
+export function addSessionSimilarNeighbors(
+  sessionSimilarIds,
+  questionId,
+  similarData,
+  neighborLimit = QUESTION_SELECTION_CONFIG.SIMILAR_NEIGHBOR_LIMIT,
+) {
+  if (!(sessionSimilarIds instanceof Set) || !similarData || typeof similarData !== "object") {
+    return;
+  }
+  const top5 = similarData[String(questionId || "").trim()]?.top5;
+  if (!Array.isArray(top5)) {
+    return;
+  }
+  const limit = Math.max(0, Math.floor(Number(neighborLimit) || 0));
+  for (const rawNeighborId of top5.slice(0, limit)) {
+    const neighborId = String(rawNeighborId || "").trim();
+    if (neighborId) {
+      sessionSimilarIds.add(neighborId);
+    }
+  }
+}
+
+export function isCalculationQuestion(question) {
+  return question?.difficulty === "calculation_basic";
+}
+
+export function createCalculationLimiter({
+  questions,
+  selectionCount,
+  limitCalculation = false,
+  config = QUESTION_SELECTION_CONFIG,
+}) {
+  if (!limitCalculation) {
+    return { active: false, maxCalcCount: Infinity };
+  }
+  const list = Array.isArray(questions) ? questions : [];
+  if (!list.length) {
+    return { active: false, maxCalcCount: Infinity };
+  }
+  let calcCount = 0;
+  for (const question of list) {
+    if (isCalculationQuestion(question)) {
+      calcCount += 1;
+    }
+  }
+  const calcRatio = calcCount / list.length;
+  const threshold = Number(config?.CALC_HIGH_RATIO_THRESHOLD ?? QUESTION_SELECTION_CONFIG.CALC_HIGH_RATIO_THRESHOLD);
+  const highCalcRatio = calcRatio > threshold;
+  const requested = Math.max(0, Math.floor(Number(selectionCount) || 0));
+  const maxCalcCount = highCalcRatio ? Infinity : Math.max(1, Math.floor(requested / 5));
+  return { active: true, maxCalcCount, calcRatio, highCalcRatio };
+}
+
+export function filterCandidatesByCalculationLimit(
+  candidates,
+  { limiter, lastWasCalc, calcPickedCount },
+) {
+  if (!limiter?.active) {
+    return candidates;
+  }
+  if (lastWasCalc || calcPickedCount >= limiter.maxCalcCount) {
+    const nonCalc = candidates.filter((question) => !isCalculationQuestion(question));
+    return nonCalc.length ? nonCalc : candidates;
+  }
+  return candidates;
+}
+
+export function calculateQuantileExponent({
+  userAttempts,
+  userCorrect,
+  accuracyFilterActive = false,
+  config = QUESTION_SELECTION_CONFIG,
+}) {
+  if (accuracyFilterActive) {
+    return 1;
+  }
+  const attempts = Number(userAttempts);
+  if (!Number.isFinite(attempts) || attempts < 0) {
+    return 1;
+  }
+  const firstMax = Number(config?.FIRST_VISITOR_MAX_ATTEMPTS ?? QUESTION_SELECTION_CONFIG.FIRST_VISITOR_MAX_ATTEMPTS);
+  if (attempts < firstMax) {
+    return Number(
+      config?.FIRST_VISITOR_QUANTILE_EXPONENT ?? QUESTION_SELECTION_CONFIG.FIRST_VISITOR_QUANTILE_EXPONENT,
+    );
+  }
+  const heavyMin = Number(config?.HEAVY_USER_MIN_ATTEMPTS ?? QUESTION_SELECTION_CONFIG.HEAVY_USER_MIN_ATTEMPTS);
+  if (attempts < heavyMin) {
+    return 1;
+  }
+  const rawCorrect = Number(userCorrect);
+  const safeCorrect = Number.isFinite(rawCorrect) ? Math.min(Math.max(rawCorrect, 0), attempts) : 0;
+  const userAccuracy = (safeCorrect / attempts) * 100;
+  const baseline = Number(
+    config?.ADAPTIVE_QUANTILE_BASELINE_ACCURACY ?? QUESTION_SELECTION_CONFIG.ADAPTIVE_QUANTILE_BASELINE_ACCURACY,
+  );
+  const slope = Number(config?.ADAPTIVE_QUANTILE_SLOPE ?? QUESTION_SELECTION_CONFIG.ADAPTIVE_QUANTILE_SLOPE);
+  const minExp = Number(
+    config?.ADAPTIVE_QUANTILE_EXPONENT_MIN ?? QUESTION_SELECTION_CONFIG.ADAPTIVE_QUANTILE_EXPONENT_MIN,
+  );
+  const maxExp = Number(
+    config?.ADAPTIVE_QUANTILE_EXPONENT_MAX ?? QUESTION_SELECTION_CONFIG.ADAPTIVE_QUANTILE_EXPONENT_MAX,
+  );
+  const raw = 1 - (userAccuracy - baseline) * slope;
+  return Math.min(Math.max(raw, minExp), maxExp);
+}
+
 export function buildQuestionSelectionWeights({
   questions,
   fieldByQuestionId,
   attemptCounts = new Map(),
   attemptStatsAvailable = false,
   recentQuestionIds = new Set(),
+  getUserRecord = null,
+  wrongSimilarQuestionIds = new Set(),
   config = QUESTION_SELECTION_CONFIG,
 }) {
   const candidates = Array.isArray(questions) ? questions : [];
@@ -212,6 +348,10 @@ export function buildQuestionSelectionWeights({
       medianOfPositiveValues(attempts),
     ]),
   );
+  const unansweredBoost = Number(config?.UNANSWERED_WEIGHT ?? QUESTION_SELECTION_CONFIG.UNANSWERED_WEIGHT);
+  const wrongSimilarBoost = Number(
+    config?.WRONG_SIMILAR_BOOST_WEIGHT ?? QUESTION_SELECTION_CONFIG.WRONG_SIMILAR_BOOST_WEIGHT,
+  );
   const weights = new Map();
   for (const question of candidates) {
     const questionId = getQuestionId(question);
@@ -222,13 +362,22 @@ export function buildQuestionSelectionWeights({
       statsAvailable: attemptStatsAvailable,
       config,
     });
+    const unansweredWeight =
+      typeof getUserRecord === "function" && !(Number(getUserRecord(question)?.attempts) > 0)
+        ? unansweredBoost
+        : 1;
     const recentWeight = recentQuestionIds.has(questionId)
       ? config.RECENT_ANSWER_WEIGHT
       : 1;
-    const combinedWeight = attemptWeight * recentWeight;
+    const wrongSimilarWeight = wrongSimilarQuestionIds.has(questionId)
+      ? wrongSimilarBoost
+      : 1;
+    const combinedWeight = attemptWeight * unansweredWeight * recentWeight * wrongSimilarWeight;
     weights.set(questionId, {
       attemptWeight,
+      unansweredWeight,
       recentWeight,
+      wrongSimilarWeight,
       finalWeight:
         Number.isFinite(combinedWeight) && combinedWeight > 0
           ? combinedWeight
@@ -242,6 +391,7 @@ export function partitionQuestionsByAccuracyQuantiles({
   questions,
   count,
   getAccuracy,
+  quantileExponent = 1,
   random = Math.random,
 }) {
   const candidates = Array.from(questions || []);
@@ -283,11 +433,26 @@ export function partitionQuestionsByAccuracyQuantiles({
     }
     runStart = runEnd;
   }
+  const safeExponent =
+    Number.isFinite(Number(quantileExponent)) && Number(quantileExponent) > 0
+      ? Number(quantileExponent)
+      : 1;
+  const total = entries.length;
+  const boundaries = [0];
+  for (let index = 1; index < bucketCount; index += 1) {
+    const remainingBuckets = bucketCount - index;
+    const minBoundary = boundaries[index - 1] + 1;
+    const maxBoundary = total - remainingBuckets;
+    const ideal =
+      safeExponent === 1
+        ? Math.floor((index * total) / bucketCount)
+        : Math.round(total * ((index / bucketCount) ** safeExponent));
+    boundaries.push(Math.min(Math.max(ideal, minBoundary), maxBoundary));
+  }
+  boundaries.push(total);
   const buckets = [];
   for (let index = 0; index < bucketCount; index += 1) {
-    const start = Math.floor((index * entries.length) / bucketCount);
-    const end = Math.floor(((index + 1) * entries.length) / bucketCount);
-    buckets.push(entries.slice(start, end).map((entry) => entry.question));
+    buckets.push(entries.slice(boundaries[index], boundaries[index + 1]).map((entry) => entry.question));
   }
   return buckets;
 }
@@ -300,6 +465,11 @@ export function selectWeightedQuestionSet({
   attemptCounts = new Map(),
   attemptStatsAvailable = false,
   getAnsweredAt = () => null,
+  getUserRecord = null,
+  wrongQuestionIds = null,
+  similarData = null,
+  limitCalculation = false,
+  quantileExponent = 1,
   getAccuracy = null,
   now = Date.now(),
   random = Math.random,
@@ -324,14 +494,88 @@ export function selectWeightedQuestionSet({
     now,
     config,
   });
+  const similarLimit = Number(config?.SIMILAR_NEIGHBOR_LIMIT ?? QUESTION_SELECTION_CONFIG.SIMILAR_NEIGHBOR_LIMIT);
+  const wrongSimilarQuestionIds = getWrongSimilarQuestionIds({
+    wrongQuestionIds,
+    similarData,
+    neighborLimit: similarLimit,
+  });
   const { weights } = buildQuestionSelectionWeights({
     questions: candidates,
     fieldByQuestionId,
     attemptCounts,
     attemptStatsAvailable,
     recentQuestionIds,
+    getUserRecord,
+    wrongSimilarQuestionIds,
     config,
   });
+  const calcLimiter = createCalculationLimiter({
+    questions: candidates,
+    selectionCount,
+    limitCalculation,
+    config,
+  });
+  const sessionSimilarIds = new Set();
+  const similarPenalty = Number(
+    config?.SESSION_SIMILAR_PENALTY_WEIGHT ?? QUESTION_SELECTION_CONFIG.SESSION_SIMILAR_PENALTY_WEIGHT,
+  );
+  const fieldOrderKeys = [...groups.keys()];
+  let lastWasCalc = false;
+  let calcPickedCount = 0;
+
+  const pickFromPool = (poolItems) => {
+    const activeItems = filterCandidatesByCalculationLimit(poolItems, {
+      limiter: calcLimiter,
+      lastWasCalc,
+      calcPickedCount,
+    });
+    const bucketGroups = new Map(fieldOrderKeys.map((fieldId) => [fieldId, []]));
+    for (const question of activeItems) {
+      const fieldId = fieldByQuestionId.get(getQuestionId(question));
+      if (!bucketGroups.has(fieldId)) {
+        bucketGroups.set(fieldId, []);
+      }
+      bucketGroups.get(fieldId).push(question);
+    }
+    const remainingFields = [...bucketGroups].filter(([, remaining]) => remaining.length > 0);
+    if (!remainingFields.length) {
+      return null;
+    }
+    const selectedField = weightedPickOne(remainingFields, {
+      getWeight: ([, remaining]) => remaining.reduce(
+        (total, item) => total + (sessionSimilarIds.has(getQuestionId(item)) ? similarPenalty : 1),
+        0,
+      ),
+      random,
+    });
+    const remainingQuestions = selectedField?.[1];
+    if (!remainingQuestions?.length) {
+      return null;
+    }
+    const selectedQuestion = weightedPickOne(remainingQuestions, {
+      getWeight: (question) => {
+        const questionId = getQuestionId(question);
+        const baseWeight = weights.get(questionId)?.finalWeight ?? 1;
+        return sessionSimilarIds.has(questionId) ? baseWeight * similarPenalty : baseWeight;
+      },
+      random,
+    });
+    if (selectedQuestion) {
+      lastWasCalc = isCalculationQuestion(selectedQuestion);
+      if (lastWasCalc) {
+        calcPickedCount += 1;
+      }
+      addSessionSimilarNeighbors(
+        sessionSimilarIds,
+        getQuestionId(selectedQuestion),
+        similarData,
+        similarLimit,
+      );
+    }
+    return selectedQuestion;
+  };
+
   if (typeof getAccuracy === "function") {
     const maxBuckets = Math.max(
       1,
@@ -340,7 +584,6 @@ export function selectWeightedQuestionSet({
         || QUESTION_SELECTION_CONFIG.MAX_QUANTILE_BUCKETS,
       ),
     );
-    const fieldOrderKeys = [...groups.keys()];
     const selectedQuestions = [];
     let remainingCandidates = [...candidates];
     while (selectedQuestions.length < selectionCount && remainingCandidates.length > 0) {
@@ -353,34 +596,12 @@ export function selectWeightedQuestionSet({
         questions: remainingCandidates,
         count: roundCount,
         getAccuracy,
+        quantileExponent,
         random,
       });
       const pickedIds = new Set();
       for (const bucket of buckets) {
-        const bucketGroups = new Map(fieldOrderKeys.map((fieldId) => [fieldId, []]));
-        for (const question of bucket) {
-          const fieldId = fieldByQuestionId.get(getQuestionId(question));
-          if (!bucketGroups.has(fieldId)) {
-            bucketGroups.set(fieldId, []);
-          }
-          bucketGroups.get(fieldId).push(question);
-        }
-        const remainingFields = [...bucketGroups].filter(([, remaining]) => remaining.length > 0);
-        if (!remainingFields.length) {
-          continue;
-        }
-        const selectedField = weightedPickOne(remainingFields, {
-          getWeight: ([, remaining]) => remaining.length,
-          random,
-        });
-        const remainingQuestions = selectedField?.[1];
-        if (!remainingQuestions?.length) {
-          continue;
-        }
-        const selectedQuestion = weightedPickOne(remainingQuestions, {
-          getWeight: (question) => weights.get(getQuestionId(question))?.finalWeight ?? 1,
-          random,
-        });
+        const selectedQuestion = pickFromPool(bucket);
         if (selectedQuestion) {
           selectedQuestions.push(selectedQuestion);
           pickedIds.add(getQuestionId(selectedQuestion));
@@ -396,28 +617,17 @@ export function selectWeightedQuestionSet({
     return selectedQuestions;
   }
   const selectedQuestions = [];
-  while (selectedQuestions.length < selectionCount) {
-    const remainingFields = [...groups].filter(([, remaining]) => remaining.length > 0);
-    if (!remainingFields.length) {
-      break;
-    }
-    const selectedField = weightedPickOne(remainingFields, {
-      getWeight: ([, remaining]) => remaining.length,
-      random,
-    });
-    const remainingQuestions = selectedField?.[1];
-    if (!remainingQuestions?.length) {
-      break;
-    }
-    const selectedQuestion = weightedPickOne(remainingQuestions, {
-      getWeight: (question) => weights.get(getQuestionId(question))?.finalWeight ?? 1,
-      random,
-    });
+  let remainingCandidates = [...candidates];
+  while (selectedQuestions.length < selectionCount && remainingCandidates.length > 0) {
+    const selectedQuestion = pickFromPool(remainingCandidates);
     if (!selectedQuestion) {
       break;
     }
     selectedQuestions.push(selectedQuestion);
-    remainingQuestions.splice(remainingQuestions.indexOf(selectedQuestion), 1);
+    const selectedId = getQuestionId(selectedQuestion);
+    remainingCandidates = remainingCandidates.filter(
+      (question) => getQuestionId(question) !== selectedId,
+    );
   }
   return selectedQuestions;
 }

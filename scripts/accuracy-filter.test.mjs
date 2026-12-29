@@ -5,6 +5,8 @@ import {
   ACCURACY_MIN,
   ACCURACY_MIN_GAP,
   ACCURACY_STEP,
+  BAYESIAN_PRIOR_RATE,
+  BAYESIAN_PRIOR_STRENGTH,
   LOW_ATTEMPT_FALLBACK_RATE,
   LOW_ATTEMPT_THRESHOLD,
   buildAccuracyHistogramPaths,
@@ -25,6 +27,8 @@ test("constants match specification", () => {
   assert.equal(ACCURACY_MIN_GAP, 5);
   assert.equal(LOW_ATTEMPT_THRESHOLD, 20);
   assert.equal(LOW_ATTEMPT_FALLBACK_RATE, 75);
+  assert.equal(BAYESIAN_PRIOR_RATE, 75);
+  assert.equal(BAYESIAN_PRIOR_STRENGTH, 10);
 });
 
 test("snapAccuracyValue rounds to nearest 5% and clamps to 0-100", () => {
@@ -68,39 +72,44 @@ test("isAccuracyFilterActive distinguishes full default range from restricted ra
   assert.equal(isAccuracyFilterActive({ min: 75, max: 75 }), false);
 });
 
-test("getEffectiveQuestionAccuracy treats fewer than 20 attempts or missing/invalid rows as 75%", () => {
+test("getEffectiveQuestionAccuracy uses Bayesian smoothing (prior 75%, strength 10)", () => {
   assert.equal(getEffectiveQuestionAccuracy(undefined), 75);
   assert.equal(getEffectiveQuestionAccuracy(null), 75);
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 0, correct: 0 }), 75);
-  assert.equal(getEffectiveQuestionAccuracy({ attempts: 19, correct: 0 }), 75);
-  assert.equal(getEffectiveQuestionAccuracy({ attempts: 19, correct: 19 }), 75);
   assert.equal(getEffectiveQuestionAccuracy({ attempts: 25, correct: -1 }), 75);
   assert.equal(getEffectiveQuestionAccuracy({ attempts: Number.NaN, correct: 10 }), 75);
 
-  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 0 }), 0);
-  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 10 }), 50);
-  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 15 }), 75);
-  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 20 }), 100);
-  assert.equal(getEffectiveQuestionAccuracy({ attempts: 300, correct: 100 }), 33);
-  assert.equal(getEffectiveQuestionAccuracy({ attempts: 300, correct: 200 }), 67);
-  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 25 }), 100);
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 5, correct: 0 }), 50); // 7.5 / 15 = 50%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 5, correct: 5 }), 83); // 12.5 / 15 = 83.33%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 10, correct: 0 }), 38); // 7.5 / 20 = 37.5%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 19, correct: 0 }), 26); // 7.5 / 29 = 25.86%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 0 }), 25); // 7.5 / 30 = 25%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 10 }), 58); // 17.5 / 30 = 58.33%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 15 }), 75); // 22.5 / 30 = 75%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 20 }), 92); // 27.5 / 30 = 91.67%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 300, correct: 100 }), 35); // 107.5 / 310 = 34.68%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 300, correct: 200 }), 67); // 207.5 / 310 = 66.94%
+  assert.equal(getEffectiveQuestionAccuracy({ attempts: 20, correct: 25 }), 92); // clamped to 20/20
 });
 
-test("getEffectiveQuestionAccuracyExact returns unrounded rates for 20+ attempts and 75 fallback otherwise", () => {
+test("getEffectiveQuestionAccuracyExact returns unrounded Bayesian rates and 75 fallback for missing/invalid rows", () => {
   assert.equal(getEffectiveQuestionAccuracyExact(undefined), 75);
   assert.equal(getEffectiveQuestionAccuracyExact(null), 75);
   assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 0, correct: 0 }), 75);
-  assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 19, correct: 0 }), 75);
-  assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 19, correct: 19 }), 75);
   assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 25, correct: -1 }), 75);
   assert.equal(getEffectiveQuestionAccuracyExact({ attempts: Number.NaN, correct: 10 }), 75);
 
+  const lowZero = getEffectiveQuestionAccuracyExact({ attempts: 5, correct: 0 });
+  assert.ok(Math.abs(lowZero - 50) < 1e-12);
+  const lowPerfect = getEffectiveQuestionAccuracyExact({ attempts: 5, correct: 5 });
+  assert.ok(Math.abs(lowPerfect - (12.5 / 15) * 100) < 1e-12);
+
   const twoThirds = getEffectiveQuestionAccuracyExact({ attempts: 300, correct: 200 });
   const slightlyHigher = getEffectiveQuestionAccuracyExact({ attempts: 300, correct: 201 });
-  assert.ok(Math.abs(twoThirds - (200 / 300) * 100) < 1e-12);
-  assert.equal(slightlyHigher, 67);
+  assert.ok(Math.abs(twoThirds - (207.5 / 310) * 100) < 1e-12);
+  assert.ok(Math.abs(slightlyHigher - (208.5 / 310) * 100) < 1e-12);
   assert.ok(slightlyHigher > twoThirds);
-  assert.equal(getEffectiveQuestionAccuracyExact({ attempts: 20, correct: 25 }), 100);
+  assert.ok(Math.abs(getEffectiveQuestionAccuracyExact({ attempts: 20, correct: 25 }) - (27.5 / 30) * 100) < 1e-12);
 
   for (const row of [
     undefined,
@@ -114,23 +123,22 @@ test("getEffectiveQuestionAccuracyExact returns unrounded rates for 20+ attempts
   }
 });
 
-test("matchesAccuracyStats handles boundaries and low-attempt fallback accurately", () => {
-  const lowAttempts = { attempts: 5, correct: 0 }; // Treated as 75%
-  const exact60 = { attempts: 20, correct: 12 }; // 60%
-  const exact75 = { attempts: 20, correct: 15 }; // 75%
+test("matchesAccuracyStats handles boundaries with Bayesian-smoothed accuracy", () => {
+  const lowAttempts = { attempts: 5, correct: 0 }; // (0 + 7.5) / 15 = 50%
+  const exact65 = { attempts: 20, correct: 12 }; // (12 + 7.5) / 30 = 65%
+  const exact75 = { attempts: 20, correct: 15 }; // (15 + 7.5) / 30 = 75%
 
   assert.equal(matchesAccuracyStats(undefined, { min: 0, max: 100 }), true);
   assert.equal(matchesAccuracyStats(lowAttempts, { min: 0, max: 100 }), true);
 
-  assert.equal(matchesAccuracyStats(lowAttempts, { min: 0, max: 75 }), true);
-  assert.equal(matchesAccuracyStats(lowAttempts, { min: 75, max: 100 }), true);
-  assert.equal(matchesAccuracyStats(lowAttempts, { min: 70, max: 75 }), true);
-  assert.equal(matchesAccuracyStats(lowAttempts, { min: 0, max: 70 }), false);
-  assert.equal(matchesAccuracyStats(lowAttempts, { min: 80, max: 100 }), false);
+  assert.equal(matchesAccuracyStats(undefined, { min: 70, max: 75 }), true);
+  assert.equal(matchesAccuracyStats(lowAttempts, { min: 45, max: 50 }), true);
+  assert.equal(matchesAccuracyStats(lowAttempts, { min: 50, max: 75 }), true);
+  assert.equal(matchesAccuracyStats(lowAttempts, { min: 55, max: 100 }), false);
 
-  assert.equal(matchesAccuracyStats(exact60, { min: 55, max: 60 }), true);
-  assert.equal(matchesAccuracyStats(exact60, { min: 65, max: 100 }), false);
-  assert.equal(matchesAccuracyStats(exact60, { min: 0, max: 55 }), false);
+  assert.equal(matchesAccuracyStats(exact65, { min: 60, max: 65 }), true);
+  assert.equal(matchesAccuracyStats(exact65, { min: 70, max: 100 }), false);
+  assert.equal(matchesAccuracyStats(exact65, { min: 0, max: 60 }), false);
   assert.equal(matchesAccuracyStats(exact75, { min: 75, max: 80 }), true);
 });
 

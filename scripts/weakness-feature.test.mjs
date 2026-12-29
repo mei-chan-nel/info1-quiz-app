@@ -251,15 +251,24 @@ test("set size is capped by the active pool, becomes zero when empty, and waits 
   assert.equal(state.setSize, 2);
 });
 
-test("startSelectedSession passes exact accuracy getter when stats are ready and null otherwise", () => {
+test("startSelectedSession passes exact accuracy getter, history weights, similar data, calc limit, and adaptive exponent", () => {
   const sample = questions.slice(0, 3);
   const questionStats = new Map([
     [sample[0].id, { attempts: 300, correct: 200 }],
     [sample[1].id, { attempts: 5, correct: 0 }],
     [sample[2].id, { attempts: 300, correct: 100 }],
   ]);
+  const cachedSimilar = { [sample[0].id]: { top5: [sample[1].id] } };
 
-  for (const status of ["success", "loading", "unavailable", "not_started"]) {
+  for (const [status, summary, calcModeValue, filterActive, expectedExp] of [
+    ["success", { attempts: 5, correct: 5, wrongQuestionIds: [sample[0].id] }, "all", false, 1.25],
+    ["success", { attempts: 30, correct: 10, wrongQuestionIds: [] }, "only", false, 1],
+    ["success", { attempts: 100, correct: 95, wrongQuestionIds: [] }, "all", false, 0.65],
+    ["success", { attempts: 100, correct: 95, wrongQuestionIds: [] }, "all", true, 1],
+    ["loading", { attempts: 30, correct: 20, wrongQuestionIds: [] }, "all", false, 1],
+    ["unavailable", { attempts: 30, correct: 20, wrongQuestionIds: [] }, "all", false, 1],
+    ["not_started", { attempts: 30, correct: 20, wrongQuestionIds: [] }, "all", false, 1],
+  ]) {
     const weightedCalls = [];
     const weaknessCalls = [];
     const state = {
@@ -276,6 +285,11 @@ test("startSelectedSession passes exact accuracy getter when stats are ready and
       "getSelectedFields",
       "FIELD_DEFINITIONS",
       "learningRecord",
+      "similarQuestionsLoader",
+      "calculateQuantileExponent",
+      "isAccuracyFilterActive",
+      "getAccuracyRange",
+      "getCalcModeValue",
       "getEffectiveQuestionAccuracyExact",
       "selectWeaknessQuestionSet",
       "selectWeightedQuestionSet",
@@ -290,10 +304,24 @@ test("startSelectedSession passes exact accuracy getter when stats are ready and
       () => {},
       () => fieldIds.map((id) => ({ id })),
       fieldIds.map((id) => ({ id })),
-      { getQuestion: () => ({ answeredAt: null }) },
+      {
+        getQuestion: () => ({ attempts: 0, answeredAt: null }),
+        summarize: () => summary,
+      },
+      { getCachedData: () => cachedSimilar },
+      ({ userAttempts, userCorrect, accuracyFilterActive }) => {
+        if (accuracyFilterActive) return 1;
+        if (userAttempts < 15) return 1.25;
+        if (userAttempts < 50) return 1;
+        const rate = (userCorrect / userAttempts) * 100;
+        return Math.min(Math.max(1 - (rate - 75) * 0.025, 0.65), 1.5);
+      },
+      isAccuracyFilterActive,
+      () => (filterActive ? { min: 40, max: 80 } : { min: 0, max: 100 }),
+      () => calcModeValue,
       (row) => {
-        if (!row || row.attempts < 20) return 75;
-        return (Math.min(row.correct, row.attempts) / row.attempts) * 100;
+        if (!row || row.attempts <= 0) return 75;
+        return ((Math.min(row.correct, row.attempts) + 7.5) / (row.attempts + 10)) * 100;
       },
       (options) => {
         weaknessCalls.push(options);
@@ -314,12 +342,16 @@ test("startSelectedSession passes exact accuracy getter when stats are ready and
     assert.equal(weightedCalls.length, 1);
     assert.equal(weaknessCalls.length, 1);
     for (const call of [weightedCalls[0], weaknessCalls[0]]) {
+      assert.equal(typeof call.getUserRecord, "function");
+      assert.deepEqual(call.wrongQuestionIds, summary.wrongQuestionIds);
+      assert.equal(call.similarData, cachedSimilar);
+      assert.equal(call.limitCalculation, calcModeValue === "all");
+      assert.equal(call.quantileExponent, expectedExp);
       if (status === "success") {
         assert.equal(call.attemptStatsAvailable, true);
         assert.equal(typeof call.getAccuracy, "function");
-        assert.ok(Math.abs(call.getAccuracy(sample[0]) - (200 / 300) * 100) < 1e-12);
-        assert.equal(call.getAccuracy(sample[1]), 75);
-        assert.ok(Math.abs(call.getAccuracy(sample[2]) - (100 / 300) * 100) < 1e-12);
+        assert.ok(Math.abs(call.getAccuracy(sample[0]) - (207.5 / 310) * 100) < 1e-12);
+        assert.ok(Math.abs(call.getAccuracy(sample[1]) - 50) < 1e-12);
       } else {
         assert.equal(call.attemptStatsAvailable, false);
         assert.equal(call.getAccuracy, null);
@@ -328,8 +360,10 @@ test("startSelectedSession passes exact accuracy getter when stats are ready and
   }
 });
 
-test("startRecommendedWeaknessSession does not pass getAccuracy", () => {
+test("startRecommendedWeaknessSession wires getAccuracy, similarData, and limitCalculation", () => {
   const recSource = extract("startRecommendedWeaknessSession");
   assert.ok(recSource.includes("selectWeaknessQuestionSet("));
-  assert.ok(!recSource.includes("getAccuracy"));
+  assert.ok(recSource.includes("getAccuracy"));
+  assert.ok(recSource.includes("similarData"));
+  assert.ok(recSource.includes("limitCalculation: true"));
 });

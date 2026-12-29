@@ -283,3 +283,98 @@ test("quantile weakness selection caps rounds at 10 buckets and re-partitions re
   assert.ok(rates25[10] > rates25[9]);
   assert.ok(rates25[20] > rates25[19]);
 });
+
+test("weakness selection suppresses similar neighbors picked earlier in the same session", () => {
+  const questions = ["a", "a_sim", "other"].map((id) => ({ id, field_ids: ["field"] }));
+  const weights = new Map([["a", 1], ["a_sim", 1], ["other", 1]]);
+  const accuracy = new Map([["a", 90], ["a_sim", 50], ["other", 40]]);
+  const similarData = { a: { top5: ["a_sim"] } };
+
+  // Bucket 0: [a], Bucket 1: [a_sim, other].
+  // After picking 'a', 'a_sim' weight becomes 0.15 vs 'other' 1.0 -> threshold = 0.15/1.15 ≈ 0.1304
+  const [first, second] = selectWeaknessQuestionSet({
+    questions,
+    count: 2,
+    weights,
+    getAccuracy: (q) => accuracy.get(q.id),
+    similarData,
+    random: () => 0.3,
+  });
+  assert.equal(first.id, "a");
+  assert.equal(second.id, "other");
+});
+
+test("weakness selection applies calculation limit and high-ratio relaxation", () => {
+  const questions = [
+    { id: "c1", field_ids: ["field"], difficulty: "calculation_basic" },
+    { id: "n1", field_ids: ["field"], difficulty: "basic" },
+    { id: "c2", field_ids: ["field"], difficulty: "calculation_basic" },
+    { id: "n2", field_ids: ["field"], difficulty: "basic" },
+    { id: "c3", field_ids: ["field"], difficulty: "calculation_basic" },
+    { id: "n3", field_ids: ["field"], difficulty: "basic" },
+    { id: "n4", field_ids: ["field"], difficulty: "basic" },
+    { id: "n5", field_ids: ["field"], difficulty: "basic" },
+    { id: "n6", field_ids: ["field"], difficulty: "basic" },
+    { id: "n7", field_ids: ["field"], difficulty: "basic" },
+  ];
+  const weights = new Map(questions.map((q) => [q.id, 1]));
+  // 3/10 = 30% <= 40% -> maxCalcCount = max(1, floor(5/5)) = 1
+  const limited = selectWeaknessQuestionSet({
+    questions,
+    count: 5,
+    weights,
+    limitCalculation: true,
+    random: () => 0,
+  });
+  assert.equal(limited.filter((q) => q.difficulty === "calculation_basic").length, 1);
+
+  // High calc ratio (>40%) -> no consecutive calc allowed, cap relaxed
+  const highCalc = [
+    { id: "c1", field_ids: ["field"], difficulty: "calculation_basic" },
+    { id: "c2", field_ids: ["field"], difficulty: "calculation_basic" },
+    { id: "c3", field_ids: ["field"], difficulty: "calculation_basic" },
+    { id: "n1", field_ids: ["field"], difficulty: "basic" },
+    { id: "n2", field_ids: ["field"], difficulty: "basic" },
+  ];
+  const highPicked = selectWeaknessQuestionSet({
+    questions: highCalc,
+    count: 4,
+    weights: new Map(highCalc.map((q) => [q.id, 1])),
+    limitCalculation: true,
+    random: () => 0,
+  });
+  for (let i = 1; i < highPicked.length; i += 1) {
+    assert.ok(
+      !(highPicked[i - 1].difficulty === "calculation_basic" && highPicked[i].difficulty === "calculation_basic"),
+    );
+  }
+  assert.equal(highPicked.filter((q) => q.difficulty === "calculation_basic").length, 2);
+});
+
+test("weakness selection forwards quantileExponent to accuracy bucketing", () => {
+  const pool = Array.from({ length: 10 }, (_, index) => ({
+    id: `q${index}`,
+    field_ids: ["field"],
+  }));
+  const weights = new Map(pool.map((q) => [q.id, 1]));
+  const accuracy = new Map(pool.map((q, index) => [q.id, 100 - index * 10]));
+
+  const easyTilted = selectWeaknessQuestionSet({
+    questions: pool,
+    count: 5,
+    weights,
+    getAccuracy: (q) => accuracy.get(q.id),
+    quantileExponent: 1.5,
+    random: () => 0,
+  });
+  const hardTilted = selectWeaknessQuestionSet({
+    questions: pool,
+    count: 5,
+    weights,
+    getAccuracy: (q) => accuracy.get(q.id),
+    quantileExponent: 0.65,
+    random: () => 0,
+  });
+  const avg = (arr) => arr.reduce((sum, q) => sum + accuracy.get(q.id), 0) / arr.length;
+  assert.ok(avg(easyTilted) > avg(hardTilted));
+});

@@ -3,10 +3,15 @@ import test from "node:test";
 
 import {
   QUESTION_SELECTION_CONFIG,
+  addSessionSimilarNeighbors,
   assignQuestionToSelectionField,
   buildQuestionSelectionWeights,
   calculateAttemptWeight,
+  calculateQuantileExponent,
+  createCalculationLimiter,
+  filterCandidatesByCalculationLimit,
   getRecentAnsweredQuestionIds,
+  getWrongSimilarQuestionIds,
   groupQuestionsBySelectionField,
   medianOfPositiveValues,
   partitionQuestionsByAccuracyQuantiles,
@@ -65,25 +70,25 @@ test("統計を利用できない場合は回答回数補正が1になる", () =
   );
 });
 
-test("直近対象数は候補数の10パーセントを切り上げる", () => {
-  const now = Date.UTC(2026, 6, 20);
-  const questions = Array.from({ length: 21 }, (_, index) => question(`q${String(index).padStart(2, "0")}`, "a"));
+test("30日以内の回答済み問題は割合上限なしで抑制対象になる", () => {
+  const now = Date.UTC(2026, 6, 30);
+  const questions = Array.from({ length: 10 }, (_, index) => question(`q${index}`, "a"));
   const recent = getRecentAnsweredQuestionIds({
     questions,
-    getAnsweredAt: () => now - DAY,
+    getAnsweredAt: () => now - 15 * DAY,
     now,
   });
-  assert.equal(recent.size, Math.ceil(questions.length * 0.10));
+  assert.equal(recent.size, 10);
 });
 
-test("7日より古い問題は直近対象にならない", () => {
-  const now = Date.UTC(2026, 6, 20);
+test("30日より古い問題は抑制対象にならない", () => {
+  const now = Date.UTC(2026, 6, 30);
   const recent = getRecentAnsweredQuestionIds({
-    questions: [question("old", "a")],
-    getAnsweredAt: () => now - 7 * DAY - 1,
+    questions: [question("old", "a"), question("edge", "a")],
+    getAnsweredAt: (item) => (item.id === "old" ? now - 30 * DAY - 1 : now - 30 * DAY),
     now,
   });
-  assert.equal(recent.size, 0);
+  assert.deepEqual([...recent], ["edge"]);
 });
 
 test("直近問題の補正倍率は0.25になる", () => {
@@ -97,34 +102,33 @@ test("直近問題の補正倍率は0.25になる", () => {
   assert.equal(weights.get("recent").recentWeight, QUESTION_SELECTION_CONFIG.RECENT_ANSWER_WEIGHT);
 });
 
-test("7日以内の問題が少ない場合は古い問題で補わない", () => {
-  const now = Date.UTC(2026, 6, 20);
+test("30日以内の問題が少ない場合は古い問題で補わない", () => {
+  const now = Date.UTC(2026, 6, 30);
   const questions = Array.from({ length: 30 }, (_, index) => question(`q${index}`, "a"));
   const recent = getRecentAnsweredQuestionIds({
     questions,
     getAnsweredAt: (item) => (
       item.id === "q0" || item.id === "q1"
-        ? now - DAY
-        : now - 8 * DAY
+        ? now - 10 * DAY
+        : now - 31 * DAY
     ),
     now,
   });
   assert.deepEqual([...recent].sort(), ["q0", "q1"]);
 });
 
-test("同じ回答日時では問題IDが直近順の第2ソートキーになる", () => {
-  const now = Date.UTC(2026, 6, 20);
-  const questions = [
-    question("b", "a"),
-    question("a", "a"),
-    ...Array.from({ length: 8 }, (_, index) => question(`z${index}`, "a")),
-  ];
+test("未来時刻や不正な回答日時は抑制対象にならない", () => {
+  const now = Date.UTC(2026, 6, 30);
   const recent = getRecentAnsweredQuestionIds({
-    questions,
-    getAnsweredAt: () => now - DAY,
+    questions: [question("future", "a"), question("zero", "a"), question("ok", "a")],
+    getAnsweredAt: (item) => (
+      item.id === "future" ? now + DAY
+        : item.id === "zero" ? 0
+          : now - DAY
+    ),
     now,
   });
-  assert.deepEqual([...recent], ["a"]);
+  assert.deepEqual([...recent], ["ok"]);
 });
 
 test("分野抽選は残り候補数に比例する", () => {
@@ -355,48 +359,39 @@ test("selectWeightedQuestionSet with getAccuracy picks one question per quantile
   assert.deepEqual(selected.map((item) => item.id), ["easy", "mid_hi", "mid_lo", "hard"]);
 });
 
-test("selectWeightedQuestionSet with getAccuracy computes fieldMedians and recentQuestionIds on the whole pool", () => {
+test("selectWeightedQuestionSet with getAccuracy computes fieldMedians on the whole pool", () => {
   const now = Date.UTC(2026, 11, 29);
   const questions = [
     question("e_unseen", "a"),
-    question("e_frequent", "a"),
-    question("h_recent", "a"),
-    ...Array.from({ length: 7 }, (_, index) => question(`h_old_${index}`, "a")),
+    question("e_mid", "a"),
+    question("h_heavy_0", "a"),
+    question("h_heavy_1", "a"),
+    question("h_heavy_2", "a"),
+    question("h_heavy_3", "a"),
   ];
-  // Bucket 0 (top 5): e_unseen (95%), e_frequent (94%), h_old_0..2 (80..78)
-  // Bucket 1 (bottom 5): h_recent (20%), h_old_3..6 (19..16)
-  // Whole pool size = 10 -> ceil(10 * 0.10) = 1 recent question (h_recent is most recent).
-  // Under per-bucket calculation, e_frequent (answered 5 days ago) would be penalized as recent in bucket 0.
+  // Whole pool positive attempts: [2, 100, 100, 100, 100] -> median = 100.
+  // Bucket 0 (top 3): e_unseen (0), e_mid (2), h_heavy_0 (100) -> per-bucket median would be 51.
   const accuracy = new Map([
     ["e_unseen", 95],
-    ["e_frequent", 94],
-    ["h_old_0", 80],
-    ["h_old_1", 79],
-    ["h_old_2", 78],
-    ["h_old_3", 19],
-    ["h_old_4", 18],
-    ["h_old_5", 17],
-    ["h_old_6", 16],
-    ["h_recent", 20],
+    ["e_mid", 90],
+    ["h_heavy_0", 80],
+    ["h_heavy_1", 30],
+    ["h_heavy_2", 20],
+    ["h_heavy_3", 10],
   ]);
   const attemptCounts = new Map([
     ["e_unseen", 0],
-    ["e_frequent", 100],
-    ["h_old_0", 0],
-    ["h_old_1", 0],
-    ["h_old_2", 0],
-    ["h_old_3", 100],
-    ["h_old_4", 100],
-    ["h_old_5", 100],
-    ["h_old_6", 100],
-    ["h_recent", 100],
+    ["e_mid", 2],
+    ["h_heavy_0", 100],
+    ["h_heavy_1", 100],
+    ["h_heavy_2", 100],
+    ["h_heavy_3", 100],
   ]);
   const answeredAt = new Map([
-    ["e_frequent", now - 5 * DAY],
-    ["h_recent", now - 1 * DAY],
+    ["e_mid", now - 20 * DAY],
+    ["h_heavy_0", now - 10 * DAY],
   ]);
 
-  const bucket0 = questions.slice(0, 5);
   const { fieldByQuestionId } = groupQuestionsBySelectionField({
     questions,
     selectedFieldIds: ["a"],
@@ -407,22 +402,23 @@ test("selectWeightedQuestionSet with getAccuracy computes fieldMedians and recen
     getAnsweredAt: (item) => answeredAt.get(item.id) ?? null,
     now,
   });
-  assert.deepEqual([...wholeRecent], ["h_recent"]);
+  assert.deepEqual([...wholeRecent].sort(), ["e_mid", "h_heavy_0"]);
 
-  const { weights: wholeWeights } = buildQuestionSelectionWeights({
+  const { fieldMedians, weights: wholeWeights } = buildQuestionSelectionWeights({
     questions,
     fieldByQuestionId,
     attemptCounts,
     attemptStatsAvailable: true,
     recentQuestionIds: wholeRecent,
   });
-  const bucket0Order = ["e_unseen", "e_frequent", "h_old_0", "h_old_1", "h_old_2"];
-  const expectedTotal = bucket0Order.reduce((sum, id) => sum + wholeWeights.get(id).finalWeight, 0);
-  const targetThreshold = wholeWeights.get("e_unseen").finalWeight / expectedTotal;
+  assert.equal(fieldMedians.get("a"), 100);
 
-  // Pick a random value right inside e_frequent's interval under whole-pool weights.
-  // With per-bucket weights, e_frequent would get recentWeight=0.25 and a much smaller interval.
-  const probe = targetThreshold + 0.05;
+  const wUnseen = wholeWeights.get("e_unseen").finalWeight;
+  const wMid = wholeWeights.get("e_mid").finalWeight;
+  const wHeavy = wholeWeights.get("h_heavy_0").finalWeight;
+  const total = wUnseen + wMid + wHeavy;
+  const probe = (wUnseen + wMid * 0.99) / total;
+
   const [firstPicked] = selectWeightedQuestionSet({
     questions,
     count: 2,
@@ -435,8 +431,7 @@ test("selectWeightedQuestionSet with getAccuracy computes fieldMedians and recen
     now,
     random: sequenceRandom([0, probe, 0, 0]),
   });
-  assert.equal(firstPicked.id, "e_frequent");
-  assert.ok(bucket0.length === 5);
+  assert.equal(firstPicked.id, "e_mid");
 });
 
 test("selectWeightedQuestionSet with getAccuracy respects bucket field counts, avoids duplicates, and falls back when omitted", () => {
@@ -554,6 +549,202 @@ test("selectWeightedQuestionSet caps quantile rounds at MAX_QUANTILE_BUCKETS=10 
   }
   assert.ok(rates25[10] > rates25[9]);
   assert.ok(rates25[20] > rates25[19]);
+});
+
+test("A2: getWrongSimilarQuestionIds boosts top5 neighbors excluding wrong IDs themselves", () => {
+  const wrongSimilar = getWrongSimilarQuestionIds({
+    wrongQuestionIds: ["w1", "w2"],
+    similarData: {
+      w1: { top5: ["w2", "n1", "n2", "n3", "n4", "n5", "ignored"] },
+      w2: { top5: ["w1", "n2", "n6"] },
+    },
+  });
+  assert.deepEqual([...wrongSimilar].sort(), ["n1", "n2", "n3", "n4", "n6"]);
+});
+
+test("A2: buildQuestionSelectionWeights applies unanswered 1.4x and wrongSimilar 1.3x weights", () => {
+  const questions = [
+    question("unseen", "a"),
+    question("unseen_sim", "a"),
+    question("answered", "a"),
+  ];
+  const { fieldByQuestionId } = groupQuestionsBySelectionField({
+    questions,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+  });
+  const { weights } = buildQuestionSelectionWeights({
+    questions,
+    fieldByQuestionId,
+    getUserRecord: (item) => ({ attempts: item.id === "answered" ? 2 : 0 }),
+    wrongSimilarQuestionIds: new Set(["unseen_sim"]),
+  });
+  assert.equal(weights.get("unseen").unansweredWeight, 1.4);
+  assert.equal(weights.get("unseen").wrongSimilarWeight, 1);
+  assert.ok(Math.abs(weights.get("unseen").finalWeight - 1.4) < 1e-12);
+  assert.equal(weights.get("unseen_sim").unansweredWeight, 1.4);
+  assert.equal(weights.get("unseen_sim").wrongSimilarWeight, 1.3);
+  assert.ok(Math.abs(weights.get("unseen_sim").finalWeight - 1.4 * 1.3) < 1e-12);
+  assert.equal(weights.get("answered").unansweredWeight, 1);
+  assert.equal(weights.get("answered").finalWeight, 1);
+});
+
+test("A1: in-session similar suppression lowers both field and question weights and still picks when all are similar", () => {
+  const questions = [
+    question("a1", "a"),
+    question("a1_sim", "a"),
+    question("b1", "b"),
+  ];
+  const accuracy = new Map([["a1", 95], ["a1_sim", 50], ["b1", 40]]);
+  const similarData = { a1: { top5: ["a1_sim"] } };
+
+  // Field 'a' has a1_sim (penalized to 0.15) vs field 'b' with b1 (1.0).
+  // Random 0.20 exceeds 0.15/1.15 (~0.13) so field 'b' is chosen instead of 'a'.
+  const picked = selectWeightedQuestionSet({
+    questions,
+    count: 2,
+    selectedFieldIds: ["a", "b"],
+    fieldOrder: FIELD_ORDER,
+    getAccuracy: (item) => accuracy.get(item.id),
+    similarData,
+    random: sequenceRandom([0, 0, 0.20, 0]),
+  });
+  assert.deepEqual(picked.map((item) => item.id), ["a1", "b1"]);
+
+  // When all remaining candidates are similar, still picks without failing
+  const allSim = selectWeightedQuestionSet({
+    questions: [question("x1", "a"), question("x2", "a")],
+    count: 2,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+    similarData: { x1: { top5: ["x2"] } },
+    random: () => 0,
+  });
+  assert.equal(allSim.length, 2);
+
+  const neighborSet = new Set();
+  addSessionSimilarNeighbors(neighborSet, "x1", { x1: { top5: ["n1", "n2", "n3", "n4", "n5", "n6"] } });
+  assert.equal(neighborSet.size, 5);
+  assert.equal(neighborSet.has("n6"), false);
+});
+
+test("A4: calculation limiter blocks consecutive calc, caps at max(1, floor(n/5)), relaxes above 40%, and falls back gracefully", () => {
+  const mixed = [
+    { id: "c1", field_ids: ["a"], difficulty: "calculation_basic" },
+    { id: "c2", field_ids: ["a"], difficulty: "calculation_basic" },
+    { id: "c3", field_ids: ["a"], difficulty: "calculation_basic" },
+    ...Array.from({ length: 7 }, (_, i) => ({ id: `n${i}`, field_ids: ["a"], difficulty: "basic" })),
+  ];
+  const limiterLow = createCalculationLimiter({ questions: mixed, selectionCount: 5, limitCalculation: true });
+  assert.equal(limiterLow.active, true);
+  assert.equal(limiterLow.maxCalcCount, 1);
+  assert.equal(limiterLow.highCalcRatio, false);
+
+  const limiter10 = createCalculationLimiter({ questions: mixed, selectionCount: 10, limitCalculation: true });
+  assert.equal(limiter10.maxCalcCount, 2);
+
+  // Disabled when limitCalculation=false
+  const off = createCalculationLimiter({ questions: mixed, selectionCount: 5, limitCalculation: false });
+  assert.equal(off.active, false);
+
+  // Bucket with only calc falls back gracefully
+  const onlyCalc = [mixed[0], mixed[1]];
+  assert.equal(
+    filterCandidatesByCalculationLimit(onlyCalc, { limiter: limiterLow, lastWasCalc: true, calcPickedCount: 1 }).length,
+    2,
+  );
+
+  // End-to-end: 5 questions from mixed (30% calc) -> at most 1 calc question
+  const picked5 = selectWeightedQuestionSet({
+    questions: mixed,
+    count: 5,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+    limitCalculation: true,
+    random: () => 0,
+  });
+  assert.equal(picked5.filter((q) => q.difficulty === "calculation_basic").length, 1);
+
+  // High calc ratio (>40%): cap relaxed, but consecutive calc still forbidden
+  const highCalc = [
+    { id: "c1", field_ids: ["a"], difficulty: "calculation_basic" },
+    { id: "c2", field_ids: ["a"], difficulty: "calculation_basic" },
+    { id: "c3", field_ids: ["a"], difficulty: "calculation_basic" },
+    { id: "n1", field_ids: ["a"], difficulty: "basic" },
+    { id: "n2", field_ids: ["a"], difficulty: "basic" },
+  ];
+  const limiterHigh = createCalculationLimiter({ questions: highCalc, selectionCount: 5, limitCalculation: true });
+  assert.equal(limiterHigh.highCalcRatio, true);
+  assert.equal(limiterHigh.maxCalcCount, Infinity);
+
+  const pickedHigh = selectWeightedQuestionSet({
+    questions: highCalc,
+    count: 4,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+    limitCalculation: true,
+    random: () => 0,
+  });
+  for (let i = 1; i < pickedHigh.length; i += 1) {
+    assert.ok(
+      !(pickedHigh[i - 1].difficulty === "calculation_basic" && pickedHigh[i].difficulty === "calculation_basic"),
+    );
+  }
+  assert.equal(pickedHigh.filter((q) => q.difficulty === "calculation_basic").length, 2);
+});
+
+test("B6: calculateQuantileExponent implements 3 tiers and manual accuracy filter override", () => {
+  // First visitor (<15)
+  assert.equal(calculateQuantileExponent({ userAttempts: 0, userCorrect: 0 }), 1.25);
+  assert.equal(calculateQuantileExponent({ userAttempts: 14, userCorrect: 14 }), 1.25);
+  // Light user (15..49)
+  assert.equal(calculateQuantileExponent({ userAttempts: 15, userCorrect: 15 }), 1);
+  assert.equal(calculateQuantileExponent({ userAttempts: 49, userCorrect: 10 }), 1);
+  // Heavy user (>=50)
+  assert.equal(calculateQuantileExponent({ userAttempts: 100, userCorrect: 75 }), 1);
+  assert.ok(Math.abs(calculateQuantileExponent({ userAttempts: 100, userCorrect: 85 }) - 0.75) < 1e-12);
+  assert.equal(calculateQuantileExponent({ userAttempts: 100, userCorrect: 99 }), 0.65); // clamped
+  assert.ok(Math.abs(calculateQuantileExponent({ userAttempts: 100, userCorrect: 65 }) - 1.25) < 1e-12);
+  assert.equal(calculateQuantileExponent({ userAttempts: 100, userCorrect: 20 }), 1.5); // clamped
+  // Manual accuracy filter overrides all tiers to 1
+  assert.equal(calculateQuantileExponent({ userAttempts: 5, userCorrect: 0, accuracyFilterActive: true }), 1);
+  assert.equal(calculateQuantileExponent({ userAttempts: 100, userCorrect: 99, accuracyFilterActive: true }), 1);
+});
+
+test("B6: warped partitionQuestionsByAccuracyQuantiles keeps every bucket non-empty and covers full pool", () => {
+  const pool = Array.from({ length: 100 }, (_, index) => question(`q${String(index).padStart(2, "0")}`, "a"));
+  const accuracy = new Map(pool.map((item, index) => [item.id, 100 - index]));
+
+  for (const exp of [0.65, 1, 1.25, 1.5]) {
+    const buckets = partitionQuestionsByAccuracyQuantiles({
+      questions: pool,
+      count: 10,
+      getAccuracy: (item) => accuracy.get(item.id),
+      quantileExponent: exp,
+      random: () => 0,
+    });
+    assert.equal(buckets.length, 10);
+    assert.ok(buckets.every((bucket) => bucket.length >= 1));
+    assert.equal(buckets.reduce((sum, bucket) => sum + bucket.length, 0), 100);
+  }
+
+  const easyTilted = partitionQuestionsByAccuracyQuantiles({
+    questions: pool,
+    count: 5,
+    getAccuracy: (item) => accuracy.get(item.id),
+    quantileExponent: 1.5,
+    random: () => 0,
+  });
+  const hardTilted = partitionQuestionsByAccuracyQuantiles({
+    questions: pool,
+    count: 5,
+    getAccuracy: (item) => accuracy.get(item.id),
+    quantileExponent: 0.65,
+    random: () => 0,
+  });
+  // Easy-tilted (gamma > 1) puts fewer items in early (easy) buckets and more in late (hard) buckets -> middle buckets skewed easier
+  assert.ok(easyTilted[0].length < hardTilted[0].length);
+  assert.ok(easyTilted[4].length > hardTilted[4].length);
 });
 
 function question(id, fieldId) {
