@@ -742,6 +742,7 @@ export function selectSummaryRecommendation({
   checkedQuestionIds = [],
   unansweredHardCount = 0,
   unansweredCalcCount = 0,
+  hasWeaknessPoolUnanswered = null,
   currentCalcMode = "all",
   quickTryItemIdsByKey = null,
   storage = defaultStorage(),
@@ -767,6 +768,9 @@ export function selectSummaryRecommendation({
   const totalQuestions = Number(learningSummary?.totalQuestions || 0);
   const solvedCount = Number(learningSummary?.solved || 0);
   const hasUnansweredQuestions = !(totalQuestions > 0 && solvedCount >= totalQuestions);
+  const hasWeaknessCandidates = hasWeaknessPoolUnanswered === null
+    ? hasUnansweredQuestions
+    : Boolean(hasWeaknessPoolUnanswered);
 
   const isAllowed = (key, cooldownType = null) => (
     !excluded.has(key)
@@ -812,6 +816,7 @@ export function selectSummaryRecommendation({
   if (
     everWrongCount >= WEAKNESS_MIN_EVER_WRONG_COUNT
     && hasUnansweredQuestions
+    && hasWeaknessCandidates
     && isAllowed("app:weakness_focus", "weakness_focus")
   ) {
     return toWeaknessFocusRecommendation();

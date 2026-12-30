@@ -18,6 +18,7 @@
   const pendingChecks = new Map();
   const pendingDays = new Set();
   let lastRaw;
+  let revision = 0;
   let data = loadData();
   function refresh() {
     try {
@@ -26,6 +27,7 @@
         data = loadData(raw);
         pendingDays.clear();
         pendingAnswers.forEach(applyAnswer);
+        revision += 1;
       }
     } catch { /* Keep using the in-memory record when storage is unavailable. */ }
   }
@@ -37,7 +39,9 @@
     hasPending: () => pendingAnswers.length > 0 || pendingChecks.size > 0,
     retrySave,
     getQuestion,
+    getAnsweredQuestionIds,
     getEverWrongQuestionIds,
+    getRevision: () => revision,
     getHistory,
     isChecked,
     toggleChecked,
@@ -125,6 +129,7 @@
     record[3] = time;
     record[4] += String(result);
     addStudyDay(toJapanDateKey(time));
+    revision += 1;
   }
 
   function retrySave() {
@@ -161,6 +166,10 @@
 
   function getHistory(questionId) {
     return String(data.q[String(questionId || "")]?.[4] || "");
+  }
+
+  function getAnsweredQuestionIds() {
+    return Object.keys(data.q).filter((id) => data.q[id][0] > 0);
   }
 
   function getEverWrongQuestionIds() {
@@ -259,6 +268,7 @@
       localStorage.removeItem(STORAGE_KEY);
       lastRaw = null;
       data = emptyData();
+      revision += 1;
       pendingAnswers.length = 0;
       pendingChecks.clear();
       pendingDays.clear();
@@ -268,6 +278,7 @@
       if (!lastRaw) {
         // With storage disabled, an explicit reset still clears tab-only answers.
         data = emptyData();
+        revision += 1;
         pendingAnswers.length = 0;
         pendingChecks.clear();
         pendingDays.clear();

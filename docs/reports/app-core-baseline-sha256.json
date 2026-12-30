@@ -1,8 +1,8 @@
 {
-  "app/index.html": "5de311ff25d8eb673b5d78d48aed76d81ef62fc58a2763d9f7a2f470f718478a",
-  "app/app.js": "7b7edf7efe3df7b9426c081942d170484754132bf6ac3511de60a6e495cb7405",
+  "app/index.html": "d7066966a19f6b08619fec2bd5bf52a4baecc4b3dc99b7a85dc1bc9c26c78dfb",
+  "app/app.js": "1e0798f06cbbce5282378915061dc9520c90566ccce29ad6b7a35adf206d43b7",
   "app/question-data.js": "050a47c574de49648825873a234c32120db082270e47a6bcaab915d6b1b99351",
-  "app/question-selection.js": "30eeb229dd696d25b26343b54030090f409fa800464de527a90b3049a2650114",
+  "app/question-selection.js": "f40e26320890555d67075aaf87f9810619e4e099229bcd374e4c6613e369d73a",
   "app/similar-questions.js": "8ee6db548333080c41a4d4cf03f96f5d23c9771f585cccc78712cccaee1e455f",
   "app/startup.js": "5a4ecb145119c5479cdff38ba5001a80190984acfcb59050524d3ab94c2acd35",
   "app/styles.css": "c81470b93503906ae4e992592112d086f545795438c5af4fd1c2010ddb489b9a",
@@ -10,6 +10,6 @@
   "app/question-view.css": "7fa988f9626e6a4515f66e420f1ecb9667486ea7f52ebb63e40f88c8051c49f9",
   "app/issue-report.js": "4786d252751aee4f549d585f48308945b240a53d48175f0c06763a5f15c05ff0",
   "app/issue-report.css": "fbbfcc9ebf2db74a259533c9293e8c28ff32f3e37bccf0fa5bbd4af2be9395d3",
-  "app/learning-record.js": "fed274e854aa0301b2f511fc7eab52d5f6ff7d9912505e265f991a49e2f8e565",
+  "app/learning-record.js": "952d54609f28d053aaaa04cae6e66d215469f86bac7ab64c18cc9497c2b393ee",
   "app/tag-challenge.js": "bf88b81b8b4a6399b1997197e01c8a3ce84245c6e744941ae441ee6e13f66d15"
 }

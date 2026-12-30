@@ -95,3 +95,41 @@ test("getStreak continues across up to 3 empty days and resets at 4+ empty days"
     2,
   );
 });
+
+test("getRevision increments on answers, sync refresh, and clear, and getAnsweredQuestionIds tracks answered IDs", () => {
+  const items = new Map();
+  const listeners = new Map();
+  const window = {
+    addEventListener: (event, handler) => listeners.set(event, handler),
+  };
+  const localStorage = {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => items.set(key, value),
+    removeItem: (key) => items.delete(key),
+  };
+  vm.runInNewContext(source, { window, localStorage });
+  const record = window.Info1LearningRecord;
+  const key = record.getStorageKey();
+
+  const rev0 = record.getRevision();
+  assert.deepEqual([...record.getAnsweredQuestionIds()], []);
+
+  record.toggleChecked("bookmark_only");
+  assert.equal(record.getRevision(), rev0);
+  assert.deepEqual([...record.getAnsweredQuestionIds()], []);
+
+  record.recordAnswer("q1", true, 1000);
+  assert.ok(record.getRevision() > rev0);
+  assert.deepEqual([...record.getAnsweredQuestionIds()], ["q1"]);
+
+  const rev1 = record.getRevision();
+  items.set(key, JSON.stringify({ v: 1, d: [], q: { q1: [1, 1, 1, 1000, "1", 0], q2: [1, 0, 0, 2000, "0", 0] } }));
+  listeners.get("atlas:applied")();
+  assert.ok(record.getRevision() > rev1);
+  assert.deepEqual([...record.getAnsweredQuestionIds()].sort(), ["q1", "q2"]);
+
+  const rev2 = record.getRevision();
+  assert.equal(record.clear(), true);
+  assert.ok(record.getRevision() > rev2);
+  assert.deepEqual([...record.getAnsweredQuestionIds()], []);
+});

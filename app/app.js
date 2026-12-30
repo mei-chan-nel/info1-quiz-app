@@ -2,7 +2,7 @@ import {
   QUESTION_SELECTION_CONFIG,
   calculateQuantileExponent,
   selectWeightedQuestionSet,
-} from "./question-selection.js?v=2026122903";
+} from "./question-selection.js?v=2026123008";
 import {
   buildExplanation,
   createQuestionView,
@@ -15,7 +15,7 @@ import {
   buildWeaknessWeights,
   isWeaknessUnlocked,
   selectWeaknessQuestionSet,
-} from "./weakness-selection.js?v=2026122903";
+} from "./weakness-selection.js?v=2026123008";
 import {
   ACCURACY_MAX,
   ACCURACY_MIN,
@@ -52,7 +52,7 @@ import {
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
-} from "./recommendations.js?v=2026123007";
+} from "./recommendations.js?v=2026123008";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -199,6 +199,9 @@ const similarQuestionsLoader = createSimilarQuestionsLoader({
   fetchImpl: (input, init) => window.fetch(input, init),
   withCache: window.StudyAtlasQuestionData.withCache,
 });
+let weaknessCache = null;
+let preSessionWeaknessWeights = null;
+let weaknessPreloadScheduled = false;
 
 const TEXT = {
   loadError: "再読み込み",
@@ -530,9 +533,11 @@ async function loadQuestionData() {
       maybePreloadQuickTrySectionIndex();
       if (!startView.hidden && !state.challengeRequested && !state.pendingSummaryReturn) {
         void loadQuestionAttemptCounts();
-        void loadSimilarQuestions().catch(() => null);
       }
       if (!startView.hidden) updateStartControls();
+      if (!startView.hidden && !state.challengeRequested && !state.pendingSummaryReturn) {
+        scheduleWeaknessPreload();
+      }
     }
     if (state.challengeRequested) {
       const challengeQuestionIds = state.pendingChallengeQuestionIds;
@@ -1390,6 +1395,9 @@ function showStart() {
   if (questionDataRefreshPending) {
     void refreshQuestionData();
   }
+  if (!readerFrame && state.questionDataStatus === "ready" && !similarQuestionsLoader.getCachedData()) {
+    scheduleWeaknessPreload();
+  }
 }
 
 function resetSessionState() {
@@ -1464,12 +1472,7 @@ async function startSession() {
       || (startingFromSummary ? summaryView.hidden : startView.hidden)) return false;
     updateQuestionModeAvailability();
     const weaknessWeights = getQuestionModeValue() === "weakness"
-      ? buildWeaknessWeights({
-        questionIds: state.allQuestions.map((question) => question.id),
-        everWrongQuestionIds: learningRecord.getEverWrongQuestionIds(),
-        getRecord: (id) => learningRecord.getQuestion(id),
-        similarData,
-      }).weights
+      ? (getCachedWeaknessResult(similarData)?.weights ?? new Map())
       : null;
     return startSelectedSession(weaknessWeights);
   } catch (error) {
@@ -1498,6 +1501,16 @@ function startSelectedSession(weaknessWeights = null) {
     const statsReady = state.questionAttemptStatsStatus === "success";
     const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
     const similarData = similarQuestionsLoader.getCachedData();
+    let weaknessScores = null;
+    if (weaknessWeights) {
+      preSessionWeaknessWeights = weaknessWeights;
+    } else if (similarData) {
+      const weaknessResult = getCachedWeaknessResult(similarData);
+      if (weaknessResult) {
+        weaknessScores = weaknessResult.propagatedWeights;
+        preSessionWeaknessWeights = weaknessResult.weights;
+      }
+    }
     const quantileExponent = calculateQuantileExponent({
       userAttempts: learningSummary.attempts,
       userCorrect: learningSummary.correct,
@@ -1512,7 +1525,7 @@ function startSelectedSession(weaknessWeights = null) {
       attemptStatsAvailable: statsReady,
       getAnsweredAt: (question) => learningRecord.getQuestion(question.id).answeredAt,
       getUserRecord: (question) => learningRecord.getQuestion(question.id),
-      wrongQuestionIds: learningSummary.wrongQuestionIds,
+      weaknessScores,
       similarData,
       limitCalculation: getCalcModeValue() === "all",
       quantileExponent,
@@ -1716,13 +1729,75 @@ function renderStartLearningSummary() {
   }
 }
 
-function getWeaknessQuestionPool(pool, similarData) {
-  const { weights } = buildWeaknessWeights({
+function getCachedWeaknessResult(similarData) {
+  if (!similarData || !Array.isArray(state.allQuestions) || !state.allQuestions.length) {
+    return null;
+  }
+  const revision = typeof learningRecord.getRevision === "function"
+    ? learningRecord.getRevision()
+    : null;
+  if (
+    revision !== null
+    && weaknessCache
+    && weaknessCache.revision === revision
+    && weaknessCache.similarData === similarData
+    && weaknessCache.allQuestions === state.allQuestions
+  ) {
+    return weaknessCache.result;
+  }
+  const answeredQuestionIds = typeof learningRecord.getAnsweredQuestionIds === "function"
+    ? learningRecord.getAnsweredQuestionIds()
+    : null;
+  const result = buildWeaknessWeights({
     questionIds: state.allQuestions.map((question) => question.id),
+    answeredQuestionIds,
     everWrongQuestionIds: learningRecord.getEverWrongQuestionIds(),
     getRecord: (id) => learningRecord.getQuestion(id),
     similarData,
   });
+  if (revision !== null) {
+    weaknessCache = {
+      revision,
+      allQuestions: state.allQuestions,
+      similarData,
+      result,
+    };
+  }
+  return result;
+}
+
+function scheduleWeaknessPreload() {
+  if (readerFrame || weaknessPreloadScheduled) return;
+  const hasHistory = typeof learningRecord.getAnsweredQuestionIds === "function"
+    ? learningRecord.getAnsweredQuestionIds().length > 0
+    : learningRecord.getEverWrongQuestionIds().length > 0;
+  if (!hasHistory) return;
+  weaknessPreloadScheduled = true;
+  const run = () => {
+    void loadSimilarQuestions()
+      .then((similarData) => {
+        const result = getCachedWeaknessResult(similarData);
+        if (result) {
+          preSessionWeaknessWeights = result.weights;
+        }
+        if (!startView.hidden && getQuestionModeValue() === "weakness") {
+          updateStartControls();
+        }
+      })
+      .catch(() => {
+        weaknessPreloadScheduled = false;
+      });
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(run, { timeout: 3000 });
+  } else {
+    window.setTimeout(run, 1500);
+  }
+}
+
+function getWeaknessQuestionPool(pool, similarData) {
+  const result = getCachedWeaknessResult(similarData);
+  const weights = result?.weights || new Map();
   return pool.filter((question) => (weights.get(String(question.id)) || 0) > 0);
 }
 
@@ -3049,6 +3124,9 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
       (question) => getEffectiveQuestionAccuracy(state.questionStats.get(String(question.id))) <= HARD_QUESTION_MAX_ACCURACY,
     ).length
     : 0;
+  const hasWeaknessPoolUnanswered = preSessionWeaknessWeights
+    ? unansweredQuestions.some((question) => (preSessionWeaknessWeights.get(String(question.id)) || 0) > 0)
+    : null;
   const nextCandidate = selectSummaryRecommendation({
     wrongQuestions,
     sessionQuestions: state.sessionQuestions,
@@ -3059,6 +3137,7 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
     checkedQuestionIds: learningSummary.checkedQuestionIds,
     unansweredHardCount,
     unansweredCalcCount,
+    hasWeaknessPoolUnanswered,
     currentCalcMode: getCalcModeValue(),
     quickTryItemIdsByKey: quickTryItemIdsByKeyCache,
     excludeKeys: state.summaryRecommendationExcludedKeys,
@@ -3211,8 +3290,10 @@ function selectRecommendedQuestionSet(pool, count, { limitCalculation = true } =
   }
   const statsReady = state.questionAttemptStatsStatus === "success";
   const allFieldIds = FIELD_DEFINITIONS.map((definition) => definition.id);
-  const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
   const similarData = similarQuestionsLoader.getCachedData();
+  const weaknessScores = similarData
+    ? (getCachedWeaknessResult(similarData)?.propagatedWeights ?? null)
+    : null;
   try {
     const selectedQuestions = selectWeightedQuestionSet({
       questions: pool,
@@ -3223,7 +3304,7 @@ function selectRecommendedQuestionSet(pool, count, { limitCalculation = true } =
       attemptStatsAvailable: statsReady,
       getAnsweredAt: (question) => learningRecord.getQuestion(question.id).answeredAt,
       getUserRecord: (question) => learningRecord.getQuestion(question.id),
-      wrongQuestionIds: learningSummary.wrongQuestionIds,
+      weaknessScores,
       similarData,
       limitCalculation,
       quantileExponent: 1,
@@ -3267,12 +3348,8 @@ async function startRecommendedWeaknessSession(button = null) {
     const similarData = await loadSimilarQuestions();
     state.weaknessCountError = false;
     if (sessionId !== state.sessionId || summaryView.hidden) return false;
-    const weaknessWeights = buildWeaknessWeights({
-      questionIds: state.allQuestions.map((question) => question.id),
-      everWrongQuestionIds: learningRecord.getEverWrongQuestionIds(),
-      getRecord: (id) => learningRecord.getQuestion(id),
-      similarData,
-    }).weights;
+    const weaknessWeights = getCachedWeaknessResult(similarData)?.weights ?? new Map();
+    preSessionWeaknessWeights = weaknessWeights;
     const weaknessPool = state.allQuestions.filter(
       (question) => (weaknessWeights.get(String(question.id)) || 0) > 0
         && learningRecord.getQuestion(question.id).attempts === 0,

@@ -5,8 +5,11 @@ export const QUESTION_SELECTION_CONFIG = Object.freeze({
   RECENT_ANSWER_RATIO: 0.10,
   RECENT_ANSWER_WEIGHT: 0.25,
   RECENT_ANSWER_VALID_DAYS: 30,
+  STALE_WRONG_WEIGHT: 1.2,
   UNANSWERED_WEIGHT: 1.4,
   WRONG_SIMILAR_BOOST_WEIGHT: 1.3,
+  WEAKNESS_BOOST_MAX_DELTA: 0.3,
+  WEAKNESS_BOOST_SCALE: 0.15,
   SESSION_SIMILAR_PENALTY_WEIGHT: 0.15,
   SIMILAR_NEIGHBOR_LIMIT: 5,
   CALC_HIGH_RATIO_THRESHOLD: 0.40,
@@ -100,6 +103,56 @@ export function getRecentAnsweredQuestionIds({
     }
   }
   return recentIds;
+}
+
+export function getStaleWrongQuestionIds({
+  questions,
+  getUserRecord = null,
+  getAnsweredAt = null,
+  now = Date.now(),
+  config = QUESTION_SELECTION_CONFIG,
+}) {
+  const candidates = Array.isArray(questions) ? questions : [];
+  const currentTime = Number(now);
+  if (!Number.isFinite(currentTime) || typeof getUserRecord !== "function") {
+    return new Set();
+  }
+  const validDays =
+    Number(config?.RECENT_ANSWER_VALID_DAYS)
+    || QUESTION_SELECTION_CONFIG.RECENT_ANSWER_VALID_DAYS;
+  const validMs = validDays * MILLISECONDS_PER_DAY;
+  const staleWrongIds = new Set();
+  for (const question of candidates) {
+    const record = getUserRecord(question);
+    if (record?.lastCorrect !== false) {
+      continue;
+    }
+    const answeredAt = Number(
+      typeof getAnsweredAt === "function" ? getAnsweredAt(question) : record?.answeredAt,
+    );
+    const answeredAge = currentTime - answeredAt;
+    if (Number.isFinite(answeredAt) && answeredAt > 0 && answeredAge > validMs) {
+      staleWrongIds.add(getQuestionId(question));
+    }
+  }
+  return staleWrongIds;
+}
+
+export function calculateWeaknessBoostWeight(score, config = QUESTION_SELECTION_CONFIG) {
+  const numericScore = Number(score);
+  if (!Number.isFinite(numericScore) || numericScore <= 0) {
+    return 1;
+  }
+  const maxDelta = Number(
+    config?.WEAKNESS_BOOST_MAX_DELTA ?? QUESTION_SELECTION_CONFIG.WEAKNESS_BOOST_MAX_DELTA,
+  );
+  const scale = Number(
+    config?.WEAKNESS_BOOST_SCALE ?? QUESTION_SELECTION_CONFIG.WEAKNESS_BOOST_SCALE,
+  );
+  if (!Number.isFinite(maxDelta) || maxDelta <= 0 || !Number.isFinite(scale) || scale <= 0) {
+    return 1;
+  }
+  return 1 + maxDelta * (1 - Math.exp(-numericScore / scale));
 }
 
 export function weightedPickOne(
@@ -326,8 +379,10 @@ export function buildQuestionSelectionWeights({
   attemptCounts = new Map(),
   attemptStatsAvailable = false,
   recentQuestionIds = new Set(),
+  staleWrongQuestionIds = new Set(),
   getUserRecord = null,
   wrongSimilarQuestionIds = new Set(),
+  weaknessScores = null,
   config = QUESTION_SELECTION_CONFIG,
 }) {
   const candidates = Array.isArray(questions) ? questions : [];
@@ -349,9 +404,11 @@ export function buildQuestionSelectionWeights({
     ]),
   );
   const unansweredBoost = Number(config?.UNANSWERED_WEIGHT ?? QUESTION_SELECTION_CONFIG.UNANSWERED_WEIGHT);
+  const staleWrongBoost = Number(config?.STALE_WRONG_WEIGHT ?? QUESTION_SELECTION_CONFIG.STALE_WRONG_WEIGHT);
   const wrongSimilarBoost = Number(
     config?.WRONG_SIMILAR_BOOST_WEIGHT ?? QUESTION_SELECTION_CONFIG.WRONG_SIMILAR_BOOST_WEIGHT,
   );
+  const useWeaknessScores = weaknessScores instanceof Map;
   const weights = new Map();
   for (const question of candidates) {
     const questionId = getQuestionId(question);
@@ -369,15 +426,20 @@ export function buildQuestionSelectionWeights({
     const recentWeight = recentQuestionIds.has(questionId)
       ? config.RECENT_ANSWER_WEIGHT
       : 1;
-    const wrongSimilarWeight = wrongSimilarQuestionIds.has(questionId)
-      ? wrongSimilarBoost
+    const staleWrongWeight = staleWrongQuestionIds.has(questionId)
+      ? staleWrongBoost
       : 1;
-    const combinedWeight = attemptWeight * unansweredWeight * recentWeight * wrongSimilarWeight;
+    const weaknessBoostWeight = useWeaknessScores
+      ? calculateWeaknessBoostWeight(weaknessScores.get(questionId), config)
+      : (wrongSimilarQuestionIds.has(questionId) ? wrongSimilarBoost : 1);
+    const combinedWeight = attemptWeight * unansweredWeight * recentWeight * staleWrongWeight * weaknessBoostWeight;
     weights.set(questionId, {
       attemptWeight,
       unansweredWeight,
       recentWeight,
-      wrongSimilarWeight,
+      staleWrongWeight,
+      weaknessBoostWeight,
+      wrongSimilarWeight: weaknessBoostWeight,
       finalWeight:
         Number.isFinite(combinedWeight) && combinedWeight > 0
           ? combinedWeight
@@ -467,6 +529,7 @@ export function selectWeightedQuestionSet({
   getAnsweredAt = () => null,
   getUserRecord = null,
   wrongQuestionIds = null,
+  weaknessScores = null,
   similarData = null,
   limitCalculation = false,
   quantileExponent = 1,
@@ -494,20 +557,31 @@ export function selectWeightedQuestionSet({
     now,
     config,
   });
-  const similarLimit = Number(config?.SIMILAR_NEIGHBOR_LIMIT ?? QUESTION_SELECTION_CONFIG.SIMILAR_NEIGHBOR_LIMIT);
-  const wrongSimilarQuestionIds = getWrongSimilarQuestionIds({
-    wrongQuestionIds,
-    similarData,
-    neighborLimit: similarLimit,
+  const staleWrongQuestionIds = getStaleWrongQuestionIds({
+    questions: candidates,
+    getUserRecord,
+    getAnsweredAt,
+    now,
+    config,
   });
+  const similarLimit = Number(config?.SIMILAR_NEIGHBOR_LIMIT ?? QUESTION_SELECTION_CONFIG.SIMILAR_NEIGHBOR_LIMIT);
+  const wrongSimilarQuestionIds = weaknessScores === null && wrongQuestionIds
+    ? getWrongSimilarQuestionIds({
+      wrongQuestionIds,
+      similarData,
+      neighborLimit: similarLimit,
+    })
+    : new Set();
   const { weights } = buildQuestionSelectionWeights({
     questions: candidates,
     fieldByQuestionId,
     attemptCounts,
     attemptStatsAvailable,
     recentQuestionIds,
+    staleWrongQuestionIds,
     getUserRecord,
     wrongSimilarQuestionIds,
+    weaknessScores,
     config,
   });
   const calcLimiter = createCalculationLimiter({

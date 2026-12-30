@@ -8,9 +8,11 @@ import {
   buildQuestionSelectionWeights,
   calculateAttemptWeight,
   calculateQuantileExponent,
+  calculateWeaknessBoostWeight,
   createCalculationLimiter,
   filterCandidatesByCalculationLimit,
   getRecentAnsweredQuestionIds,
+  getStaleWrongQuestionIds,
   getWrongSimilarQuestionIds,
   groupQuestionsBySelectionField,
   medianOfPositiveValues,
@@ -587,6 +589,84 @@ test("A2: buildQuestionSelectionWeights applies unanswered 1.4x and wrongSimilar
   assert.ok(Math.abs(weights.get("unseen_sim").finalWeight - 1.4 * 1.3) < 1e-12);
   assert.equal(weights.get("answered").unansweredWeight, 1);
   assert.equal(weights.get("answered").finalWeight, 1);
+});
+
+test("calculateWeaknessBoostWeight maps propagated scores smoothly into [1.0, 1.3]", () => {
+  assert.equal(calculateWeaknessBoostWeight(0), 1);
+  assert.equal(calculateWeaknessBoostWeight(-0.2), 1);
+  assert.equal(calculateWeaknessBoostWeight(undefined), 1);
+  assert.ok(Math.abs(calculateWeaknessBoostWeight(0.12) - (1 + 0.3 * (1 - Math.exp(-0.12 / 0.15)))) < 1e-12);
+  assert.ok(Math.abs(calculateWeaknessBoostWeight(0.30) - (1 + 0.3 * (1 - Math.exp(-0.30 / 0.15)))) < 1e-12);
+  assert.ok(calculateWeaknessBoostWeight(10) > 1.299 && calculateWeaknessBoostWeight(10) <= 1.3);
+});
+
+test("getStaleWrongQuestionIds and buildQuestionSelectionWeights boost 31+ day wrong answers by 1.2x and apply weaknessScores", () => {
+  const now = Date.UTC(2026, 11, 30);
+  const questions = [
+    question("recent_wrong", "a"),
+    question("boundary_wrong", "a"),
+    question("stale_wrong", "a"),
+    question("stale_correct", "a"),
+    question("unseen_weak", "a"),
+  ];
+  const records = new Map([
+    ["recent_wrong", { attempts: 1, correct: 0, lastCorrect: false, answeredAt: now - 5 * DAY }],
+    ["boundary_wrong", { attempts: 1, correct: 0, lastCorrect: false, answeredAt: now - 30 * DAY }],
+    ["stale_wrong", { attempts: 1, correct: 0, lastCorrect: false, answeredAt: now - 31 * DAY }],
+    ["stale_correct", { attempts: 1, correct: 1, lastCorrect: true, answeredAt: now - 40 * DAY }],
+    ["unseen_weak", { attempts: 0, correct: 0, lastCorrect: null, answeredAt: null }],
+  ]);
+  const getUserRecord = (item) => records.get(item.id);
+  const getAnsweredAt = (item) => records.get(item.id).answeredAt;
+  const recentIds = getRecentAnsweredQuestionIds({ questions, getAnsweredAt, now });
+  const staleIds = getStaleWrongQuestionIds({ questions, getUserRecord, getAnsweredAt, now });
+  assert.deepEqual([...recentIds].sort(), ["boundary_wrong", "recent_wrong"]);
+  assert.deepEqual([...staleIds], ["stale_wrong"]);
+
+  const weaknessScores = new Map([
+    ["stale_wrong", 0.3],
+    ["unseen_weak", 0.12],
+    ["stale_correct", -0.2],
+  ]);
+  const { fieldByQuestionId } = groupQuestionsBySelectionField({
+    questions,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+  });
+  const { weights } = buildQuestionSelectionWeights({
+    questions,
+    fieldByQuestionId,
+    recentQuestionIds: recentIds,
+    staleWrongQuestionIds: staleIds,
+    getUserRecord,
+    weaknessScores,
+  });
+  assert.equal(weights.get("recent_wrong").recentWeight, 0.25);
+  assert.equal(weights.get("recent_wrong").staleWrongWeight, 1);
+  assert.equal(weights.get("boundary_wrong").recentWeight, 0.25);
+  assert.equal(weights.get("boundary_wrong").staleWrongWeight, 1);
+  assert.equal(weights.get("stale_wrong").recentWeight, 1);
+  assert.equal(weights.get("stale_wrong").staleWrongWeight, 1.2);
+  assert.ok(Math.abs(weights.get("stale_wrong").weaknessBoostWeight - calculateWeaknessBoostWeight(0.3)) < 1e-12);
+  assert.ok(Math.abs(weights.get("stale_wrong").finalWeight - 1.2 * calculateWeaknessBoostWeight(0.3)) < 1e-12);
+  assert.equal(weights.get("stale_correct").staleWrongWeight, 1);
+  assert.equal(weights.get("stale_correct").weaknessBoostWeight, 1);
+  assert.equal(weights.get("unseen_weak").unansweredWeight, 1.4);
+  assert.ok(Math.abs(weights.get("unseen_weak").weaknessBoostWeight - calculateWeaknessBoostWeight(0.12)) < 1e-12);
+
+  // selectWeightedQuestionSet with weaknessScores=null and wrongQuestionIds=null gives neutral 1.0x weakness boost
+  const selected = selectWeightedQuestionSet({
+    questions: [question("w1", "a"), question("n1", "a")],
+    count: 2,
+    selectedFieldIds: ["a"],
+    fieldOrder: FIELD_ORDER,
+    getUserRecord: (item) => ({ attempts: item.id === "w1" ? 1 : 0, correct: 0, lastCorrect: item.id === "w1" ? false : null, answeredAt: item.id === "w1" ? now - 31 * DAY : null }),
+    getAnsweredAt: (item) => (item.id === "w1" ? now - 31 * DAY : null),
+    similarData: { w1: { top5: ["n1"] } },
+    now,
+    random: () => 0,
+  });
+  assert.equal(selected.length, 2);
 });
 
 test("A1: in-session similar suppression lowers both field and question weights and still picks when all are similar", () => {

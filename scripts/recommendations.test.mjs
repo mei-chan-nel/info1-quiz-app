@@ -591,12 +591,19 @@ test("startRecommendedWeaknessSession guards concurrency, aborts when leaving su
   const state = { sessionStarting: false, sessionId: 1, allQuestions, weaknessCountError: true };
   const summaryView = { hidden: false };
   const button = { disabled: false, isConnected: true };
+  let preSessionWeaknessWeights = null;
+  const getCachedWeaknessResult = (data) => buildWeaknessWeights({
+    questionIds: state.allQuestions.map((question) => question.id),
+    everWrongQuestionIds: learningRecord.getEverWrongQuestionIds(),
+    getRecord: (id) => learningRecord.getQuestion(id),
+    similarData: data,
+  });
 
   const startFn = new Function(
     "state",
     "summaryView",
     "loadSimilarQuestions",
-    "buildWeaknessWeights",
+    "getCachedWeaknessResult",
     "learningRecord",
     "selectWeaknessQuestionSet",
     "detachSummaryReader",
@@ -605,7 +612,7 @@ test("startRecommendedWeaknessSession guards concurrency, aborts when leaving su
     "showStart",
     "showSimilarMessage",
     "console",
-    `${match[0]}\nreturn startRecommendedWeaknessSession;`,
+    `${match[0].replace("preSessionWeaknessWeights = weaknessWeights;", "")}\nreturn startRecommendedWeaknessSession;`,
   )(
     state,
     summaryView,
@@ -615,7 +622,7 @@ test("startRecommendedWeaknessSession guards concurrency, aborts when leaving su
         resolveLoad = { resolve, reject };
       });
     },
-    buildWeaknessWeights,
+    getCachedWeaknessResult,
     learningRecord,
     selectWeaknessQuestionSet,
     () => { detached += 1; },
@@ -1081,5 +1088,28 @@ test("quick_try recommendation selects original mock section from session questi
     { "001-q3-01": { attempts: 1, correct: 1, lastCorrect: true } },
   );
   assert.equal(fallback.sectionId, "q1");
+});
+
+test("selectSummaryRecommendation gates weakness_focus on hasWeaknessPoolUnanswered when provided", () => {
+  const storage = createMemoryStorage();
+  const baseArgs = {
+    wrongQuestions: [],
+    learningSummary: { attempts: 30, correct: 20, rate: 67, solved: 20, totalQuestions: 100 },
+    wrongQuestionIds: [],
+    everWrongQuestionIds: ["q1", "q2", "q3", "q4", "q5"],
+    storage,
+  };
+  assert.equal(
+    selectSummaryRecommendation({ ...baseArgs, hasWeaknessPoolUnanswered: false }).type,
+    "programming_course",
+  );
+  assert.equal(
+    selectSummaryRecommendation({ ...baseArgs, hasWeaknessPoolUnanswered: true }).type,
+    "weakness_focus",
+  );
+  assert.equal(
+    selectSummaryRecommendation({ ...baseArgs, hasWeaknessPoolUnanswered: null }).type,
+    "weakness_focus",
+  );
 });
 

@@ -16,7 +16,7 @@ const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-1
 test("initial weights and final factors have separate roles, including migrated history", () => {
   for (const [value, initial, factor] of [
     [record(), 0, 1], [record(1, 0, false), 1, 0.1],
-    [record(2, 1, true), 0.3, 0.05], [record(2, 2, true), 0, 0.05],
+    [record(2, 1, true), 0, 0.05], [record(2, 2, true), -0.3, 0.05],
     [record(3, 1, null), 1, 0.05],
   ]) {
     assert.equal(getInitialWeaknessWeight(value), initial);
@@ -24,7 +24,7 @@ test("initial weights and final factors have separate roles, including migrated 
   }
 });
 
-test("two sparse hops add all directed paths and cycles before applying correction", () => {
+test("two sparse hops add positive and negative directed paths before thresholding and correction", () => {
   const records = { a: record(1, 0, false), b: record(2, 1, true), c: record(3, 3, true) };
   const similarData = {
     a: { top5: ["b", "c", "d", "e", "f"], additional: ["ignored"] },
@@ -33,18 +33,69 @@ test("two sparse hops add all directed paths and cycles before applying correcti
   };
   const result = buildWeaknessWeights({
     questionIds: ["a", "b", "c", "d", "e", "f", "ignored"],
-    everWrongQuestionIds: ["a", "b"], getRecord: (id) => records[id] || record(), similarData,
+    answeredQuestionIds: ["a", "b", "c"],
+    everWrongQuestionIds: ["a", "b"],
+    getRecord: (id) => records[id] || record(),
+    similarData,
   });
-  close(result.directWeights.get("b"), 0.2);
-  close(result.directWeights.get("c"), 0.26);
-  // a <- b <- a and a <- c <- {a,b}; b's corrected factor must not weaken these paths.
-  close(result.secondWeights.get("a"), (0.2 + 0.26) / 5);
-  close(result.propagatedWeights.get("a"), 0.3 + 0.6 * 0.06 + 0.1 * 0.092);
+  close(result.directWeights.get("a"), -0.3 / 5);
+  close(result.directWeights.get("b"), (1 - 0.3) / 5);
+  close(result.directWeights.get("c"), 1 / 5);
+  close(result.secondWeights.get("a"), (0.14 + 0.2) / 5);
+  close(result.propagatedWeights.get("a"), 0.3 * 1 + 0.6 * -0.06 + 0.1 * 0.068);
+  close(result.propagatedWeights.get("b"), 0.6 * 0.14 + 0.1 * ((-0.06 + 0.2) / 5));
+  close(result.propagatedWeights.get("c"), 0.3 * -0.3 + 0.6 * 0.2 + 0.1 * ((-0.06 + 0.14) / 5));
+  close(result.propagatedWeights.get("d"), 0.6 * 0.14 + 0.1 * ((-0.06 + 0.14 + 0.2) / 5));
   close(result.weights.get("a"), result.propagatedWeights.get("a") * 0.1);
   close(result.weights.get("b"), result.propagatedWeights.get("b") * 0.05);
-  close(result.weights.get("c"), result.propagatedWeights.get("c") * 0.05);
+  // c propagated score (~0.0316) is below POOL_THRESHOLD (0.05), so excluded from weights but kept in propagatedWeights.
+  assert.equal(result.weights.has("c"), false);
   close(result.weights.get("d"), result.propagatedWeights.get("d"));
   assert.equal(result.weights.has("ignored"), false);
+});
+
+test("negative propagation damps accidental wrongs below pool threshold and excludes isolated 2-hop noise", () => {
+  const ids = ["w", "c1", "c2", "t", "h2", "x1", "x2", "x3", "x4"];
+  const similarData = {
+    w: { top5: ["t", "x1", "x2", "x3", "x4"] },
+    c1: { top5: ["t", "x1", "x2", "x3", "x4"] },
+    c2: { top5: ["t", "x1", "x2", "x3", "x4"] },
+    t: { top5: ["h2", "x1", "x2", "x3", "x4"] },
+  };
+  const records = {
+    w: record(1, 0, false),
+    c1: record(1, 1, true),
+    c2: record(1, 1, true),
+  };
+  // With 2 correct neighbors sharing target t: 0.6 * ((1 - 0.3 - 0.3) / 5) = 0.048 < 0.05
+  const damped = buildWeaknessWeights({
+    questionIds: ids,
+    answeredQuestionIds: ["w", "c1", "c2"],
+    getRecord: (id) => records[id] || record(),
+    similarData,
+  });
+  close(damped.propagatedWeights.get("t"), 0.048);
+  assert.equal(damped.weights.has("t"), false);
+  assert.ok(damped.propagatedWeights.get("h2") > 0 && damped.propagatedWeights.get("h2") < 0.05);
+  assert.equal(damped.weights.has("h2"), false);
+  assert.ok(damped.weights.get("w") > 0);
+
+  // Repeated calls reuse cached TypedArray graph; different similarData or questionIds rebuild cleanly
+  const repeat = buildWeaknessWeights({
+    questionIds: ids,
+    answeredQuestionIds: ["w", "c1", "c2"],
+    getRecord: (id) => records[id] || record(),
+    similarData,
+  });
+  assert.deepEqual([...repeat.propagatedWeights], [...damped.propagatedWeights]);
+  const alternate = buildWeaknessWeights({
+    questionIds: ids,
+    answeredQuestionIds: ["w"],
+    getRecord: (id) => records[id] || record(),
+    similarData: { w: { top5: ["h2"] } },
+  });
+  close(alternate.propagatedWeights.get("h2"), 0.6);
+  assert.equal(alternate.propagatedWeights.has("t"), false);
 });
 
 test("missing edges, duplicates and invalid target IDs are safe and do not use additional", () => {

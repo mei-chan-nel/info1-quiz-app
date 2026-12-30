@@ -92,12 +92,15 @@ test("all six fields, four answer filters and three calculation filters restrict
           normalizeAccuracyRange, isAccuracyFilterActive, matchesAccuracyStats,
         );
         const pool = getPool();
-        const preview = new Function("state", "learningRecord", "buildWeaknessWeights",
+        const getCachedWeaknessResult = (data) => buildWeaknessWeights({
+          questionIds: questions.map((q) => q.id),
+          everWrongQuestionIds: [...records].filter(([, r]) => r.attempts > r.correct).map(([id]) => id),
+          getRecord: learningRecord.getQuestion,
+          similarData: data,
+        });
+        const preview = new Function("getCachedWeaknessResult",
           `${extract("getWeaknessQuestionPool")}\nreturn getWeaknessQuestionPool;`)(
-          { allQuestions: questions },
-          { ...learningRecord, getEverWrongQuestionIds: () => [...records]
-            .filter(([, r]) => r.attempts > r.correct).map(([id]) => id) },
-          buildWeaknessWeights,
+          getCachedWeaknessResult,
         )(pool, similarData);
         assert.deepEqual(preview.map((q) => q.id), pool.filter((q) => weights.get(q.id) > 0).map((q) => q.id));
         for (const selectionWeights of [weights, new Map()]) {
@@ -145,9 +148,15 @@ test("accuracy range excludes out-of-range questions in weakness mode as well", 
   );
   const pool = getPool();
   assert.deepEqual(pool.map((q) => q.id), [sample[1].id, sample[2].id]);
-  const preview = new Function("state", "learningRecord", "buildWeaknessWeights",
+  const getCachedWeaknessResult = (data) => buildWeaknessWeights({
+    questionIds: sample.map((q) => q.id),
+    everWrongQuestionIds: learningRecord.getEverWrongQuestionIds(),
+    getRecord: learningRecord.getQuestion,
+    similarData: data,
+  });
+  const preview = new Function("getCachedWeaknessResult",
     `${extract("getWeaknessQuestionPool")}\nreturn getWeaknessQuestionPool;`)(
-    { allQuestions: sample }, learningRecord, buildWeaknessWeights,
+    getCachedWeaknessResult,
   )(pool, similarData);
   assert.deepEqual(preview.map((q) => q.id), [sample[1].id, sample[2].id]);
   const selected = selectWeaknessQuestionSet({
@@ -183,12 +192,12 @@ test("pending weakness preparation is guarded, retryable on failure and cannot s
   const summaryView = { hidden: true };
   const start = new Function("state", "startView", "summaryView", "updateQuestionModeAvailability",
     "getQuestionModeValue", "updateStartControls", "loadSimilarQuestions",
-    "buildWeaknessWeights", "learningRecord", "startSelectedSession", "showSimilarMessage", "console",
+    "getCachedWeaknessResult", "startSelectedSession", "showSimilarMessage", "console",
     "isAccuracyFilterActive", "getAccuracyRange", "loadQuestionAttemptCounts",
     `${extract("startSession")}\nreturn startSession;`)(state, startView, summaryView,
     () => {}, () => "weakness", () => {},
     () => { loadCount += 1; return new Promise((resolve, reject) => { resolveLoad = { resolve, reject }; }); },
-    () => ({ weights: new Map() }), { getEverWrongQuestionIds: () => [] },
+    () => ({ weights: new Map() }),
     () => { starts += 1; return true; }, () => { messages += 1; }, { error() {} },
     isAccuracyFilterActive, () => ({ min: 0, max: 100 }), () => Promise.resolve(null));
   const first = start();
@@ -211,19 +220,24 @@ test("pending weakness preparation is guarded, retryable on failure and cannot s
 });
 
 
-test("pool count uses membership rather than weight magnitude and refreshes after history changes", () => {
+test("pool count uses thresholded membership and clears isolated recovered questions after history changes", () => {
   let recovered = false;
   const records = { getEverWrongQuestionIds: () => ["a"], getQuestion: (id) => id === "a"
     ? { attempts: recovered ? 2 : 1, correct: recovered ? 1 : 0, lastCorrect: recovered } : {} };
   const questions = ["a", "b", "c", "unrelated"].map((id) => ({ id }));
-  const preview = new Function("state", "learningRecord", "buildWeaknessWeights",
-    `${extract("getWeaknessQuestionPool")}\nreturn getWeaknessQuestionPool;`)(
-    { allQuestions: questions }, records, buildWeaknessWeights);
+  const getCachedWeaknessResult = (data) => buildWeaknessWeights({
+    questionIds: questions.map((q) => q.id),
+    everWrongQuestionIds: records.getEverWrongQuestionIds(),
+    getRecord: records.getQuestion,
+    similarData: data,
+  });
+  const preview = new Function("getCachedWeaknessResult",
+    `${extract("getWeaknessQuestionPool")}\nreturn getWeaknessQuestionPool;`)(getCachedWeaknessResult);
   const graph = { a: { top5: ["b"] }, b: { top5: ["c"] } };
   assert.deepEqual(preview(questions, graph).map((q) => q.id), ["a", "b", "c"]);
   recovered = true;
-  assert.deepEqual(preview(questions, graph).map((q) => q.id), ["a", "b", "c"]);
-  assert.deepEqual(preview(questions.slice(1), graph).map((q) => q.id), ["b", "c"]);
+  // INITIAL_RECOVERED is 0, so a lone recovered question clears the weakness pool.
+  assert.deepEqual(preview(questions, graph).map((q) => q.id), []);
   assert.deepEqual(preview([], graph), []);
 });
 
@@ -277,6 +291,8 @@ test("startSelectedSession passes exact accuracy getter, history weights, simila
       questionAttemptCounts: new Map(),
       questionStats,
     };
+    const expectedPropagated = new Map([[sample[0].id, 0.3], [sample[1].id, 0.12]]);
+    const expectedWeights = new Map([[sample[0].id, 0.03], [sample[1].id, 0.12]]);
     const startSelected = new Function(
       "state",
       "getQuestionPool",
@@ -286,6 +302,7 @@ test("startSelectedSession passes exact accuracy getter, history weights, simila
       "FIELD_DEFINITIONS",
       "learningRecord",
       "similarQuestionsLoader",
+      "getCachedWeaknessResult",
       "calculateQuantileExponent",
       "isAccuracyFilterActive",
       "getAccuracyRange",
@@ -296,7 +313,7 @@ test("startSelectedSession passes exact accuracy getter, history weights, simila
       "pickRandomSet",
       "beginSession",
       "console",
-      `${extract("startSelectedSession")}\nreturn startSelectedSession;`,
+      `let preSessionWeaknessWeights = null;\n${extract("startSelectedSession")}\nreturn startSelectedSession;`,
     )(
       state,
       () => sample,
@@ -309,6 +326,7 @@ test("startSelectedSession passes exact accuracy getter, history weights, simila
         summarize: () => summary,
       },
       { getCachedData: () => cachedSimilar },
+      () => ({ propagatedWeights: expectedPropagated, weights: expectedWeights }),
       ({ userAttempts, userCorrect, accuracyFilterActive }) => {
         if (accuracyFilterActive) return 1;
         if (userAttempts < 15) return 1.25;
@@ -341,9 +359,10 @@ test("startSelectedSession passes exact accuracy getter, history weights, simila
 
     assert.equal(weightedCalls.length, 1);
     assert.equal(weaknessCalls.length, 1);
+    assert.equal(weightedCalls[0].weaknessScores, expectedPropagated);
+    assert.equal(weightedCalls[0].wrongQuestionIds, undefined);
     for (const call of [weightedCalls[0], weaknessCalls[0]]) {
       assert.equal(typeof call.getUserRecord, "function");
-      assert.deepEqual(call.wrongQuestionIds, summary.wrongQuestionIds);
       assert.equal(call.similarData, cachedSimilar);
       assert.equal(call.limitCalculation, calcModeValue === "all");
       assert.equal(call.quantileExponent, expectedExp);
@@ -366,4 +385,56 @@ test("startRecommendedWeaknessSession wires getAccuracy, similarData, and limitC
   assert.ok(recSource.includes("getAccuracy"));
   assert.ok(recSource.includes("similarData"));
   assert.ok(recSource.includes("limitCalculation: true"));
+});
+
+test("scheduleWeaknessPreload skips first-time visitors and preloads during idle when history exists", async () => {
+  let answeredIds = [];
+  let loadCalls = 0;
+  let scheduled = [];
+  let cacheCalls = 0;
+  const runPreload = new Function(
+    "readerFrame",
+    "learningRecord",
+    "loadSimilarQuestions",
+    "getCachedWeaknessResult",
+    "startView",
+    "getQuestionModeValue",
+    "updateStartControls",
+    "window",
+    `let weaknessPreloadScheduled = false;\nlet preSessionWeaknessWeights = null;\n${extract("scheduleWeaknessPreload")}\nreturn { scheduleWeaknessPreload, getPreSession: () => preSessionWeaknessWeights };`,
+  )(
+    null,
+    { getAnsweredQuestionIds: () => answeredIds, getEverWrongQuestionIds: () => [] },
+    () => {
+      loadCalls += 1;
+      return Promise.resolve({ q1: { top5: [] } });
+    },
+    () => {
+      cacheCalls += 1;
+      return { weights: new Map([["q1", 0.3]]) };
+    },
+    { hidden: false },
+    () => "standard",
+    () => {},
+    {
+      requestIdleCallback: (fn) => scheduled.push(fn),
+      setTimeout: (fn) => scheduled.push(fn),
+    },
+  );
+
+  // First-time visitor: no history -> zero scheduled work, zero fetch
+  runPreload.scheduleWeaknessPreload();
+  assert.equal(scheduled.length, 0);
+  assert.equal(loadCalls, 0);
+
+  // User with answered history -> schedules idle preload and populates preSessionWeaknessWeights
+  answeredIds = ["q1"];
+  runPreload.scheduleWeaknessPreload();
+  assert.equal(scheduled.length, 1);
+  assert.equal(loadCalls, 0);
+  scheduled[0]();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(loadCalls, 1);
+  assert.equal(cacheCalls, 1);
+  assert.equal(runPreload.getPreSession().get("q1"), 0.3);
 });

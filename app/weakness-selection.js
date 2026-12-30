@@ -6,12 +6,14 @@ import {
   isCalculationQuestion,
   partitionQuestionsByAccuracyQuantiles,
   weightedPickOne,
-} from "./question-selection.js?v=2026122903";
+} from "./question-selection.js?v=2026123008";
 
 export const WEAKNESS_SELECTION_CONFIG = Object.freeze({
   UNLOCK_COUNT: 5,
   INITIAL_WRONG: 1,
-  INITIAL_RECOVERED: 0.3,
+  INITIAL_RECOVERED: 0,
+  INITIAL_CORRECT: -0.3,
+  POOL_THRESHOLD: 0.05,
   SELF_SHARE: 0.3,
   DIRECT_SHARE: 0.6,
   SECOND_SHARE: 0.1,
@@ -21,14 +23,19 @@ export const WEAKNESS_SELECTION_CONFIG = Object.freeze({
   NEIGHBOR_LIMIT: 5,
 });
 
+const adjacencyGraphCache = new WeakMap();
+
 export function hasWrongAnswer(record) {
   return Number(record?.attempts) > Number(record?.correct);
 }
 
 export function getInitialWeaknessWeight(record, config = WEAKNESS_SELECTION_CONFIG) {
-  if (!hasWrongAnswer(record)) return 0;
-  // Old migrated records may have no last result; retain their known wrong history.
-  return record.lastCorrect === true ? config.INITIAL_RECOVERED : config.INITIAL_WRONG;
+  if (!(Number(record?.attempts) > 0)) return 0;
+  if (hasWrongAnswer(record)) {
+    // Old migrated records may have no last result; retain their known wrong history.
+    return record.lastCorrect === true ? config.INITIAL_RECOVERED : config.INITIAL_WRONG;
+  }
+  return config.INITIAL_CORRECT;
 }
 
 export function getAnswerSelectionFactor(record, config = WEAKNESS_SELECTION_CONFIG) {
@@ -40,57 +47,181 @@ export function isWeaknessUnlocked(everWrongQuestionIds, config = WEAKNESS_SELEC
   return new Set(everWrongQuestionIds).size >= config.UNLOCK_COUNT;
 }
 
+function uniqueStringIds(questionIds) {
+  const seen = new Set();
+  const ids = [];
+  for (const rawId of questionIds || []) {
+    const id = String(rawId);
+    if (!seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function sameIdSequence(left, right) {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+function getOrBuildAdjacencyGraph(similarData, ids, neighborLimit) {
+  const limit = Math.max(0, Math.floor(Number(neighborLimit) || 0));
+  const useCache = similarData && typeof similarData === "object";
+  if (useCache) {
+    const cached = adjacencyGraphCache.get(similarData);
+    if (cached && cached.neighborLimit === limit && sameIdSequence(cached.ids, ids)) {
+      return cached;
+    }
+  }
+
+  const count = ids.length;
+  const idToIndex = new Map();
+  for (let i = 0; i < count; i += 1) {
+    idToIndex.set(ids[i], i);
+  }
+  const stride = Math.max(1, limit);
+  const neighbors = new Int32Array(count * stride).fill(-1);
+  const degrees = new Uint8Array(count);
+
+  if (limit > 0 && useCache) {
+    for (let i = 0; i < count; i += 1) {
+      const top5 = similarData[ids[i]]?.top5;
+      if (!Array.isArray(top5) || !top5.length) continue;
+      const base = i * stride;
+      const sliceEnd = Math.min(limit, top5.length);
+      let deg = 0;
+      for (let j = 0; j < sliceEnd; j += 1) {
+        const targetIndex = idToIndex.get(String(top5[j]));
+        if (targetIndex === undefined) continue;
+        let duplicate = false;
+        for (let k = 0; k < deg; k += 1) {
+          if (neighbors[base + k] === targetIndex) {
+            duplicate = true;
+            break;
+          }
+        }
+        if (duplicate) continue;
+        neighbors[base + deg] = targetIndex;
+        deg += 1;
+      }
+      degrees[i] = deg;
+    }
+  }
+
+  const graph = { ids, idToIndex, neighborLimit: limit, stride, neighbors, degrees };
+  if (useCache) {
+    adjacencyGraphCache.set(similarData, graph);
+  }
+  return graph;
+}
+
 export function buildWeaknessWeights({
   questionIds,
-  everWrongQuestionIds,
+  answeredQuestionIds = null,
+  everWrongQuestionIds = null,
   getRecord,
   similarData,
   config = WEAKNESS_SELECTION_CONFIG,
 }) {
-  const validIds = new Set(Array.from(questionIds, String));
-  const initialWeights = new Map();
-  const records = new Map();
-  const recordFor = (id) => {
-    if (!records.has(id)) records.set(id, getRecord(id));
-    return records.get(id);
+  const ids = uniqueStringIds(questionIds);
+  const count = ids.length;
+  const limit = Number(config?.NEIGHBOR_LIMIT ?? WEAKNESS_SELECTION_CONFIG.NEIGHBOR_LIMIT);
+  const graph = getOrBuildAdjacencyGraph(similarData, ids, limit);
+  const { idToIndex, stride, neighbors, degrees } = graph;
+
+  const recordsByIndex = new Map();
+  const recordForIndex = (index) => {
+    if (!recordsByIndex.has(index)) {
+      recordsByIndex.set(index, getRecord(ids[index]));
+    }
+    return recordsByIndex.get(index);
   };
-  for (const id of new Set(Array.from(everWrongQuestionIds, String))) {
-    const weight = getInitialWeaknessWeight(recordFor(id), config);
-    if (weight > 0) initialWeights.set(id, weight);
+
+  const initArr = new Float64Array(count);
+  const sourceIndices = new Set();
+  if (answeredQuestionIds != null) {
+    for (const rawId of answeredQuestionIds) {
+      const index = idToIndex.get(String(rawId));
+      if (index !== undefined) sourceIndices.add(index);
+    }
+    if (everWrongQuestionIds != null) {
+      for (const rawId of everWrongQuestionIds) {
+        const index = idToIndex.get(String(rawId));
+        if (index !== undefined) sourceIndices.add(index);
+      }
+    }
+  } else {
+    for (let i = 0; i < count; i += 1) {
+      sourceIndices.add(i);
+    }
   }
 
-  // Sparse, directed propagation. Correction is deliberately applied only after both hops.
-  const propagate = (sources) => {
-    const result = new Map();
-    for (const [id, weight] of sources) {
-      const top5 = similarData?.[id]?.top5;
-      const neighbors = Array.isArray(top5)
-        ? [...new Set(top5.slice(0, config.NEIGHBOR_LIMIT).map(String))]
-          .filter((neighbor) => validIds.has(neighbor))
-        : [];
-      for (const neighbor of neighbors) {
-        result.set(neighbor, (result.get(neighbor) || 0) + weight / neighbors.length);
-      }
+  for (const index of sourceIndices) {
+    const weight = getInitialWeaknessWeight(recordForIndex(index), config);
+    if (weight !== 0) {
+      initArr[index] = weight;
     }
-    return result;
-  };
-  const directWeights = propagate(initialWeights);
-  const secondWeights = propagate(directWeights);
+  }
+
+  // Sparse, directed 2-hop propagation using flat TypedArrays.
+  const d1Arr = new Float64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const weight = initArr[i];
+    const deg = degrees[i];
+    if (weight === 0 || deg === 0) continue;
+    const share = weight / deg;
+    const base = i * stride;
+    for (let j = 0; j < deg; j += 1) {
+      d1Arr[neighbors[base + j]] += share;
+    }
+  }
+
+  const d2Arr = new Float64Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const weight = d1Arr[i];
+    const deg = degrees[i];
+    if (weight === 0 || deg === 0) continue;
+    const share = weight / deg;
+    const base = i * stride;
+    for (let j = 0; j < deg; j += 1) {
+      d2Arr[neighbors[base + j]] += share;
+    }
+  }
+
+  const selfShare = Number(config?.SELF_SHARE ?? WEAKNESS_SELECTION_CONFIG.SELF_SHARE);
+  const directShare = Number(config?.DIRECT_SHARE ?? WEAKNESS_SELECTION_CONFIG.DIRECT_SHARE);
+  const secondShare = Number(config?.SECOND_SHARE ?? WEAKNESS_SELECTION_CONFIG.SECOND_SHARE);
+  const poolThreshold = Number(config?.POOL_THRESHOLD ?? WEAKNESS_SELECTION_CONFIG.POOL_THRESHOLD);
+
+  const initialWeights = new Map();
+  const directWeights = new Map();
+  const secondWeights = new Map();
   const propagatedWeights = new Map();
-  for (const [component, share] of [
-    [initialWeights, config.SELF_SHARE],
-    [directWeights, config.DIRECT_SHARE],
-    [secondWeights, config.SECOND_SHARE],
-  ]) {
-    for (const [id, weight] of component) {
-      if (validIds.has(id)) {
-        propagatedWeights.set(id, (propagatedWeights.get(id) || 0) + share * weight);
+  const weights = new Map();
+
+  for (let i = 0; i < count; i += 1) {
+    const w0 = initArr[i];
+    const w1 = d1Arr[i];
+    const w2 = d2Arr[i];
+    if (w0 === 0 && w1 === 0 && w2 === 0) continue;
+    const id = ids[i];
+    if (w0 !== 0) initialWeights.set(id, w0);
+    if (w1 !== 0) directWeights.set(id, w1);
+    if (w2 !== 0) secondWeights.set(id, w2);
+    const propagated = selfShare * w0 + directShare * w1 + secondShare * w2;
+    propagatedWeights.set(id, propagated);
+    if (propagated > 0 && propagated >= poolThreshold) {
+      const finalWeight = propagated * getAnswerSelectionFactor(recordForIndex(i), config);
+      if (finalWeight > 0) {
+        weights.set(id, finalWeight);
       }
     }
   }
-  const weights = new Map([...propagatedWeights].map(([id, weight]) => [
-    id, weight * getAnswerSelectionFactor(recordFor(id), config),
-  ]));
+
   return { initialWeights, directWeights, secondWeights, propagatedWeights, weights };
 }
 
