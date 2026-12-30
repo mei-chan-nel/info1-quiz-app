@@ -52,7 +52,7 @@ import {
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
-} from "./recommendations.js?v=2026122803";
+} from "./recommendations.js?v=2026123007";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -408,7 +408,22 @@ function init() {
     searchParams.get("challenge"),
     state.tagChallengeMode ? Number.POSITIVE_INFINITY : MAX_SHARED_QUESTIONS,
   );
-  state.pendingSummaryReturn = !state.challengeRequested && requestedView !== "record" && hasPendingSummaryReturn();
+  const resumeSummaryRequested = searchParams.get("resume") === "summary";
+  if (resumeSummaryRequested) {
+    searchParams.delete("resume");
+    const nextSearch = searchParams.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }
+  state.pendingSummaryReturn = resumeSummaryRequested
+    && !state.challengeRequested
+    && requestedView !== "record"
+    && hasPendingSummaryReturn();
+  if (!resumeSummaryRequested && !readerFrame) {
+    try {
+      sessionStorage.removeItem(SUMMARY_RETURN_STORAGE_KEY);
+    } catch {}
+  }
   if (state.challengeRequested || state.pendingSummaryReturn) {
     startView.hidden = true;
   } else if (requestedView === "record") {
@@ -486,8 +501,9 @@ function restoreSummaryFromPendingSnapshot() {
   setStatus.textContent = TEXT.result;
   setSummaryActionsDisabled(false);
   prepareTermGuides();
-  renderSummary();
-  renderSummaryRecommendation({ forceReselect: true });
+  void loadQuestionAttemptCounts();
+  void loadSimilarQuestions().catch(() => null);
+  renderSummary({ forceRecommendationReselect: true });
   const targetY = Number(snapshot.scrollY);
   if (Number.isFinite(targetY) && targetY > 0) {
     requestAnimationFrame(() => window.scrollTo({ top: targetY, behavior: "instant" }));
@@ -511,6 +527,7 @@ async function loadQuestionData() {
     state.questionDataStatus = "ready";
     lastQuestionDataRefreshAt = window.StudyAtlasQuestionData.checkedAt || Date.now();
     if (!readerFrame) {
+      maybePreloadQuickTrySectionIndex();
       if (!startView.hidden && !state.challengeRequested && !state.pendingSummaryReturn) {
         void loadQuestionAttemptCounts();
         void loadSimilarQuestions().catch(() => null);
@@ -1555,6 +1572,7 @@ function beginSession(selectedQuestions, { sessionMode = "standard" } = {}) {
   state.recordPracticeMode = false;
   state.recordReviewMode = false;
   prepareTermGuides();
+  maybePreloadQuickTrySectionIndex();
   const sessionId = initializeSessionQuestions(selectedQuestions);
   state.sessionMode = sessionMode;
   state.tagChallengeMode = sessionMode === TAG_CHALLENGE_MODE;
@@ -2319,7 +2337,7 @@ function refreshQuestionData(updated) {
   return questionDataRefreshPromise;
 }
 
-function renderSummary() {
+function renderSummary({ forceRecommendationReselect = false } = {}) {
   updateSummaryActionVisibility();
   updateFinishButtonLabel();
   const note = document.querySelector("#readerRetryNote");
@@ -2331,7 +2349,7 @@ function renderSummary() {
   summaryTitle.textContent = `${total}問中 ${correct}問正解`;
   summaryRate.textContent = `${rate}%`;
   renderSummaryLifetime();
-  renderSummaryRecommendation();
+  renderSummaryRecommendation({ forceReselect: forceRecommendationReselect });
 
   summaryList.replaceChildren(
     ...state.sessionQuestions.map((question, index) => {
@@ -2992,10 +3010,12 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
     return;
   }
 
+  const wrongQuestions = getSessionWrongQuestions();
   const hasTermGuides = Object.keys(state.termGuides || {}).length > 0;
   const isNewSession = state.summaryRecommendationSessionId !== state.sessionId;
   const shouldHydrateGuides = !isNewSession
     && !forceReselect
+    && wrongQuestions.length > 0
     && !state.summaryRecommendationUsedTermGuides
     && hasTermGuides;
 
@@ -3018,7 +3038,6 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
 
   const recState = loadRecommendationState();
   const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
-  const wrongQuestions = getSessionWrongQuestions();
   const unansweredQuestions = state.allQuestions.filter(
     (question) => learningRecord.getQuestion(question.id).attempts === 0,
   );
@@ -3078,6 +3097,17 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
 
 let quickTryItemIdsByKeyCache = null;
 let quickTrySectionIndexPromise = null;
+function maybePreloadQuickTrySectionIndex() {
+  if (readerFrame || quickTryItemIdsByKeyCache || quickTrySectionIndexPromise) return;
+  if (!Array.isArray(state.allQuestions) || !state.allQuestions.length) return;
+  try {
+    const learningSummary = learningRecord.summarize(state.allQuestions, FIELD_DEFINITIONS);
+    if (learningSummary.correct >= 40) {
+      void loadQuickTrySectionIndex();
+    }
+  } catch {}
+}
+
 function loadQuickTrySectionIndex() {
   if (quickTryItemIdsByKeyCache) return Promise.resolve(quickTryItemIdsByKeyCache);
   if (!quickTrySectionIndexPromise) {
@@ -3103,7 +3133,7 @@ function loadQuickTrySectionIndex() {
 
 function loadSummaryReaderModule() {
   if (!summaryReaderModulePromise) {
-    summaryReaderModulePromise = import("../../assets/atlas-reader.js?v=2026123004").catch((error) => {
+    summaryReaderModulePromise = import("../../assets/atlas-reader.js?v=2026123007").catch((error) => {
       summaryReaderModulePromise = null;
       throw error;
     });
@@ -3150,7 +3180,7 @@ function prewarmSummaryRecommendation(candidate) {
     prefetchDocumentLink(path);
     if (candidate.type === "quick_try") {
       if (candidate.sectionId) {
-        void import("../../assets/reader-lab.js?v=2026123004")
+        void import("../../assets/reader-lab.js?v=2026123007")
           .then(({ warmMockQuickTry }) => warmMockQuickTry({
             quickTry: {
               examType: "original",

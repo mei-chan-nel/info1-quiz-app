@@ -178,7 +178,7 @@ test("route 2 checks quick_try (>=50 correct and >=70%), weakness_focus (>=5 dis
   assert.equal(quick.type, "quick_try");
   assert.equal(quick.sectionId, "q1");
   assert.equal(quick.target, "quick_try_q1");
-  assert.equal(quick.url, "/mock-exams/?mode=quick&type=original&section=q1&order=section-random&autostart=1&return=%2Finfo1-quiz-app%2Fapp%2F");
+  assert.equal(quick.url, "/mock-exams/?mode=quick&type=original&section=q1&order=section-random&autostart=1&return=%2Finfo1-quiz-app%2Fapp%2F%3Fresume%3Dsummary");
   assert.equal(quick.label, "オリジナル模試 第1問（小問集合）に挑戦する");
   assert.equal(quick.transitionMode, "same_tab");
 

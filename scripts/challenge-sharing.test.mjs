@@ -266,7 +266,7 @@ test("summary retry visibility follows the current mode on every render", () => 
 
   assert.match(
     appSource,
-    /function renderSummary\(\)\s*\{\s*updateSummaryActionVisibility\(\);/,
+    /function renderSummary\([^)]*\)\s*\{\s*updateSummaryActionVisibility\(\);/,
     "the visibility should be refreshed whenever the summary is rendered",
   );
 });

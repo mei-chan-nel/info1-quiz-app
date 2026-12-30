@@ -18,7 +18,7 @@ export const SAVED_REVIEW_MIN_COUNT = 5;
 export const SPECIAL_CHALLENGE_GROUP = "route2_challenge";
 
 export const QUICK_TRY_URL = "/mock-exams/#quick-try";
-export const QUICK_TRY_RETURN_URL = "/info1-quiz-app/app/";
+export const QUICK_TRY_RETURN_URL = "/info1-quiz-app/app/?resume=summary";
 export const QUICK_TRY_SECTION_ORDER = Object.freeze(["q1", "q2a", "q2b", "q3", "q4"]);
 export const QUICK_TRY_SECTIONS = Object.freeze({
   q1: Object.freeze({ id: "q1", label: "第1問", theme: "小問集合" }),
