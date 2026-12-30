@@ -968,6 +968,10 @@ function updateSaveWarning() {
 
 function clearLearningRecord() {
   const cleared = learningRecord.clear();
+  if (cleared) {
+    weaknessCache = null;
+    preSessionWeaknessWeights = null;
+  }
   updateSaveWarning();
   if (!cleared) window.alert("学習記録を削除できませんでした。ブラウザの保存設定を確認してください。");
 }
@@ -1335,6 +1339,9 @@ retryButton.addEventListener("click", async () => {
   }
   completeSummaryExit();
   if (state.sessionStarting) return;
+  if (!readerFrame && !similarQuestionsLoader.getCachedData()) {
+    scheduleWeaknessPreload();
+  }
   if (!await startSession() && !summaryView.hidden) {
     showStart();
   }

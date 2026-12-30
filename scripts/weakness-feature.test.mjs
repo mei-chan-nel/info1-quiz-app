@@ -472,3 +472,34 @@ test("scheduleWeaknessPreload skips first-time visitors and preloads during idle
   assert.equal(startControlUpdates, 1);
   assert.equal(runPreload.getPreSession().get("q1"), 0.3);
 });
+
+test("clearLearningRecord resets weakness caches and standard retry schedules preload when uncached", () => {
+  const clearSource = extract("clearLearningRecord");
+  let clearedFlag = false;
+  const runClear = new Function(
+    "learningRecord",
+    "updateSaveWarning",
+    "window",
+    `let weaknessCache = { revision: 1 };\nlet preSessionWeaknessWeights = new Map([["q1", 0.3]]);\n${clearSource}\nreturn { clearLearningRecord, getCache: () => weaknessCache, getPreSession: () => preSessionWeaknessWeights };`,
+  )(
+    { clear: () => clearedFlag },
+    () => {},
+    { alert() {} },
+  );
+  // Failed clear keeps caches intact
+  runClear.clearLearningRecord();
+  assert.ok(runClear.getCache());
+  assert.ok(runClear.getPreSession());
+  // Successful clear resets both caches
+  clearedFlag = true;
+  runClear.clearLearningRecord();
+  assert.equal(runClear.getCache(), null);
+  assert.equal(runClear.getPreSession(), null);
+
+  const retryBlock = appSource.match(/retryButton\.addEventListener\("click",[\s\S]*?\n\}\);/);
+  assert.ok(retryBlock);
+  assert.match(
+    retryBlock[0],
+    /if \(!readerFrame && !similarQuestionsLoader\.getCachedData\(\)\) \{\s*scheduleWeaknessPreload\(\);\s*\}/,
+  );
+});
