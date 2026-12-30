@@ -52,7 +52,7 @@ const reports = scenarios.map((scenario) => {
     categoryProbability[recovered.has(id) ? "recovered" : wrong.has(id) ? "wrong" : "unanswered"] += weight / total;
     fieldProbability[byId.get(id).field_ids[0]] += weight / total;
   }
-  const unlocked = isWeaknessUnlocked(wrong);
+  const unlocked = isWeaknessUnlocked(weights);
   const histogram = Array(6).fill(0);
   const fieldDrawCounts = Object.fromEntries(fields.map((field) => [field, 0]));
   const selectedCounts = new Map();

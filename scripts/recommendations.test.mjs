@@ -1111,5 +1111,17 @@ test("selectSummaryRecommendation gates weakness_focus on hasWeaknessPoolUnanswe
     selectSummaryRecommendation({ ...baseArgs, hasWeaknessPoolUnanswered: null }).type,
     "weakness_focus",
   );
+  assert.equal(
+    selectSummaryRecommendation({ ...baseArgs, weaknessTargetCount: 4 }).type,
+    "programming_course",
+  );
+  assert.equal(
+    selectSummaryRecommendation({
+      ...baseArgs,
+      everWrongQuestionIds: ["q1"],
+      weaknessTargetCount: 5,
+    }).type,
+    "weakness_focus",
+  );
 });
 

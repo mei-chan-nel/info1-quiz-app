@@ -186,20 +186,71 @@ test("short pools never add zero-weight questions or duplicates", () => {
   assert.equal(selectWeaknessQuestionSet({ questions, count: 5, weights: new Map() }).length, 0);
 });
 
-test("full real network has five valid directed neighbors and sparse computation stays bounded", () => {
+test("isWeaknessUnlocked supports numeric target counts and Maps while ignoring non-positive entries", () => {
+  assert.equal(isWeaknessUnlocked(4), false);
+  assert.equal(isWeaknessUnlocked(5), true);
+  assert.equal(isWeaknessUnlocked(NaN), false);
+  assert.equal(isWeaknessUnlocked(new Map([["a", 1], ["b", 1], ["c", 1], ["d", 1], ["e", 0], ["f", -0.2]])), false);
+  assert.equal(isWeaknessUnlocked(new Map([["a", 0.1], ["b", 0.2], ["c", 0.3], ["d", 0.4], ["e", 0.5]])), true);
+});
+
+test("hub dampening scales incoming 1-hop and 2-hop propagation by sqrt(limit/inDegree) only when inDegree > limit", () => {
+  const sources = Array.from({ length: 10 }, (_, i) => `s${i}`);
+  const ids = [...sources, "hub", "normal", "tail"];
+  const similarData = {
+    s0: { top5: ["hub", "normal"] },
+    s1: { top5: ["hub"] },
+    s2: { top5: ["hub"] },
+    s3: { top5: ["hub"] },
+    s4: { top5: ["hub"] },
+    s5: { top5: ["hub"] },
+    s6: { top5: ["hub"] },
+    s7: { top5: ["hub"] },
+    s8: { top5: ["hub"] },
+    s9: { top5: ["hub"] },
+    hub: { top5: ["tail"] },
+    normal: { top5: ["tail"] },
+  };
+  const { directWeights, secondWeights } = buildWeaknessWeights({
+    questionIds: ids,
+    answeredQuestionIds: ["s0"],
+    getRecord: (id) => (id === "s0" ? record(1, 0, false) : record()),
+    similarData,
+  });
+  // s0 sends 0.5 to hub (inDegree=10 -> scaled by sqrt(5/10)) and 0.5 to normal (inDegree=1 -> unscaled).
+  close(directWeights.get("normal"), 0.5);
+  close(directWeights.get("hub"), 0.5 * Math.sqrt(5 / 10));
+  // tail has inDegree=2 (<= 5), so it receives undamped sum from damped hub + undamped normal.
+  close(secondWeights.get("tail"), 0.5 + 0.5 * Math.sqrt(5 / 10));
+});
+
+test("full real network has five valid directed neighbors and hub-damped computation stays bounded", () => {
   const questions = JSON.parse(readFileSync(new URL("../data/questions/completed_questions.json", import.meta.url)));
   const similarData = JSON.parse(readFileSync(new URL("../data/questions/similar_questions_compact.json", import.meta.url)));
   const ids = questions.map((question) => question.id);
   const valid = new Set(ids);
+  const inDegrees = new Map(ids.map((id) => [id, 0]));
   for (const id of ids) {
     assert.equal(similarData[id].top5.length, 5);
     assert.equal(new Set(similarData[id].top5).size, 5);
     assert.ok(similarData[id].top5.every((neighbor) => valid.has(neighbor)));
+    for (const neighbor of similarData[id].top5) {
+      inDegrees.set(neighbor, inDegrees.get(neighbor) + 1);
+    }
   }
-  const { propagatedWeights, weights } = buildWeaknessWeights({ questionIds: ids,
-    everWrongQuestionIds: ids, getRecord: () => record(1, 0, false), similarData });
-  close([...propagatedWeights.values()].reduce((sum, weight) => sum + weight, 0), ids.length);
+  const { directWeights, propagatedWeights, weights } = buildWeaknessWeights({
+    questionIds: ids,
+    everWrongQuestionIds: ids,
+    getRecord: () => record(1, 0, false),
+    similarData,
+  });
+  const totalPropagated = [...propagatedWeights.values()].reduce((sum, weight) => sum + weight, 0);
+  assert.ok(totalPropagated > ids.length * 0.3 && totalPropagated < ids.length);
   assert.equal(weights.size, ids.length);
+  const topHubId = [...inDegrees.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const topHubDegree = inDegrees.get(topHubId);
+  assert.ok(topHubDegree > 5);
+  close(directWeights.get(topHubId), (topHubDegree / 5) * Math.sqrt(5 / topHubDegree));
 });
 
 test("quantile weakness selection partitions only positive-weight candidates easy-to-hard", () => {

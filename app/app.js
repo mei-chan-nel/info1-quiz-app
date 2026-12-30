@@ -15,7 +15,7 @@ import {
   buildWeaknessWeights,
   isWeaknessUnlocked,
   selectWeaknessQuestionSet,
-} from "./weakness-selection.js?v=2026123008";
+} from "./weakness-selection.js?v=2026123009";
 import {
   ACCURACY_MAX,
   ACCURACY_MIN,
@@ -52,7 +52,7 @@ import {
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
-} from "./recommendations.js?v=2026123008";
+} from "./recommendations.js?v=2026123009";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -1124,6 +1124,24 @@ function bindStartControls() {
     advancedSettingsLabel.textContent = advancedSettings.open ? "− 詳細な設定" : "＋ 詳細な設定";
     if (advancedSettings.open) {
       window.requestAnimationFrame(updateAccuracyBubblePositions);
+      if (
+        !readerFrame
+        && state.questionDataStatus === "ready"
+        && learningRecord.getEverWrongQuestionIds().length > 0
+        && !similarQuestionsLoader.getCachedData()
+      ) {
+        void loadSimilarQuestions()
+          .then((similarData) => {
+            const result = getCachedWeaknessResult(similarData);
+            if (result) {
+              preSessionWeaknessWeights = result.weights;
+            }
+            if (!startView.hidden) {
+              updateStartControls();
+            }
+          })
+          .catch(() => null);
+      }
     }
   });
 
@@ -1780,7 +1798,7 @@ function scheduleWeaknessPreload() {
         if (result) {
           preSessionWeaknessWeights = result.weights;
         }
-        if (!startView.hidden && getQuestionModeValue() === "weakness") {
+        if (!startView.hidden) {
           updateStartControls();
         }
       })
@@ -1848,13 +1866,20 @@ function getQuestionModeValue() {
 }
 
 function updateQuestionModeAvailability() {
-  const unlocked = isWeaknessUnlocked(learningRecord.getEverWrongQuestionIds());
   const input = questionMode.querySelector("input[value='weakness']");
+  const note = document.querySelector("#weaknessModeNote");
+  const hasEverWrong = learningRecord.getEverWrongQuestionIds().length > 0;
+  const similarData = hasEverWrong ? similarQuestionsLoader.getCachedData() : null;
+  const evaluationReady = !hasEverWrong || Boolean(similarData && state.allQuestions.length);
+  const weaknessWeights = hasEverWrong && similarData && state.allQuestions.length
+    ? (getCachedWeaknessResult(similarData)?.weights ?? new Map())
+    : null;
+  const unlocked = hasEverWrong && evaluationReady && isWeaknessUnlocked(weaknessWeights);
   input.disabled = !unlocked;
-  document.querySelector("#weaknessModeNote").hidden = unlocked;
+  note.hidden = unlocked;
   weaknessModeLabel.textContent = unlocked
     ? "苦手重点" : "🔒 苦手重点";
-  if (!unlocked && getQuestionModeValue() === "weakness") {
+  if (evaluationReady && !unlocked && getQuestionModeValue() === "weakness") {
     setCheckedRadioValue(questionMode, "questionMode", "standard");
     saveQuizPreferences();
   }
@@ -3138,6 +3163,7 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
     unansweredHardCount,
     unansweredCalcCount,
     hasWeaknessPoolUnanswered,
+    weaknessTargetCount: preSessionWeaknessWeights ? preSessionWeaknessWeights.size : null,
     currentCalcMode: getCalcModeValue(),
     quickTryItemIdsByKey: quickTryItemIdsByKeyCache,
     excludeKeys: state.summaryRecommendationExcludedKeys,

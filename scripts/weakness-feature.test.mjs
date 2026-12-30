@@ -14,35 +14,64 @@ const questions = JSON.parse(readFileSync(new URL("../data/questions/completed_q
 const similarData = JSON.parse(readFileSync(new URL("../data/questions/similar_questions_compact.json", import.meta.url)));
 const fieldIds = ["society_security", "digital", "network", "data_db", "algorithm", "design"];
 
-test("availability resets only the question mode when locked", () => {
+test("availability unlocks at five weakness target questions and preserves saved mode while loading", () => {
   let selected = "weakness";
   let saved = 0;
   let wrongIds = [];
+  let cachedSimilar = null;
+  let targetWeights = new Map();
   const weaknessInput = { value: "weakness", disabled: true };
   const standardInput = { value: "standard", set checked(value) { if (value) selected = "standard"; } };
   const questionMode = { querySelector: (query) => query.includes(":checked")
     ? { value: selected } : query.includes("'weakness'") ? weaknessInput : standardInput };
+  const note = { hidden: false };
   const label = {};
   const api = new Function("document", "questionMode", "weaknessModeLabel",
-    "learningRecord", "isWeaknessUnlocked", "saveQuizPreferences",
+    "learningRecord", "similarQuestionsLoader", "state", "getCachedWeaknessResult",
+    "isWeaknessUnlocked", "saveQuizPreferences",
     `${extract("getQuestionModeValue")}\n${extract("setCheckedRadioValue")}\n${extract("updateQuestionModeAvailability")}\nreturn {updateQuestionModeAvailability, getQuestionModeValue};`)(
-    { querySelector: () => ({ hidden: false }) }, questionMode, label,
-    { getEverWrongQuestionIds: () => wrongIds }, isWeaknessUnlocked,
+    { querySelector: () => note }, questionMode, label,
+    { getEverWrongQuestionIds: () => wrongIds },
+    { getCachedData: () => cachedSimilar },
+    { allQuestions: [{ id: "q1" }] },
+    () => ({ weights: targetWeights }),
+    isWeaknessUnlocked,
     () => { saved += 1; },
   );
+  // 0 ever-wrong: locks immediately and resets saved weakness mode
   api.updateQuestionModeAvailability();
   assert.equal(weaknessInput.disabled, true);
+  assert.equal(note.hidden, false);
   assert.equal(selected, "standard");
   assert.equal(saved, 1);
   assert.equal(label.textContent, "🔒 苦手重点");
-  wrongIds = ["a", "b", "c", "d", "e"];
+
+  // Has ever-wrong but similarData not loaded yet: disables UI without wiping saved weakness preference
+  selected = "weakness";
+  wrongIds = ["a"];
+  cachedSimilar = null;
+  api.updateQuestionModeAvailability();
+  assert.equal(weaknessInput.disabled, true);
+  assert.equal(api.getQuestionModeValue(), "weakness");
+  assert.equal(saved, 1);
+
+  // similarData loaded with >= 5 target questions: unlocks even with fewer than 5 ever-wrong questions
+  cachedSimilar = { a: { top5: [] } };
+  targetWeights = new Map([["a", 0.3], ["b", 0.2], ["c", 0.2], ["d", 0.1], ["e", 0.1]]);
   api.updateQuestionModeAvailability();
   assert.equal(weaknessInput.disabled, false);
+  assert.equal(note.hidden, true);
   assert.equal(label.textContent, "苦手重点");
-  selected = "weakness";
-  wrongIds = [];
+  assert.equal(api.getQuestionModeValue(), "weakness");
+
+  // Target count drops below 5: closes and resets to standard with save
+  targetWeights = new Map([["a", 0.3], ["b", 0.2], ["c", 0.2], ["d", 0.1]]);
   api.updateQuestionModeAvailability();
+  assert.equal(weaknessInput.disabled, true);
+  assert.equal(note.hidden, false);
+  assert.equal(label.textContent, "🔒 苦手重点");
   assert.equal(api.getQuestionModeValue(), "standard");
+  assert.equal(saved, 2);
 });
 
 test("start screen puts learning summary above details without summary text, and nests fields first inside details", () => {
@@ -392,6 +421,7 @@ test("scheduleWeaknessPreload skips first-time visitors and preloads during idle
   let loadCalls = 0;
   let scheduled = [];
   let cacheCalls = 0;
+  let startControlUpdates = 0;
   const runPreload = new Function(
     "readerFrame",
     "learningRecord",
@@ -415,7 +445,7 @@ test("scheduleWeaknessPreload skips first-time visitors and preloads during idle
     },
     { hidden: false },
     () => "standard",
-    () => {},
+    () => { startControlUpdates += 1; },
     {
       requestIdleCallback: (fn) => scheduled.push(fn),
       setTimeout: (fn) => scheduled.push(fn),
@@ -436,5 +466,6 @@ test("scheduleWeaknessPreload skips first-time visitors and preloads during idle
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(loadCalls, 1);
   assert.equal(cacheCalls, 1);
+  assert.equal(startControlUpdates, 1);
   assert.equal(runPreload.getPreSession().get("q1"), 0.3);
 });
