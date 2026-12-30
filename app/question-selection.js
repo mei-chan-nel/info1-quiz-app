@@ -2,10 +2,12 @@ export const QUESTION_SELECTION_CONFIG = Object.freeze({
   ATTEMPT_WEIGHT_PSEUDOCOUNT: 4,
   ATTEMPT_WEIGHT_MIN: 0.75,
   ATTEMPT_WEIGHT_MAX: 1.75,
+  ATTEMPT_BOOST_MAX_ATTEMPTS: 30,
   RECENT_ANSWER_RATIO: 0.10,
   RECENT_ANSWER_WEIGHT: 0.25,
   RECENT_ANSWER_VALID_DAYS: 30,
   STALE_WRONG_WEIGHT: 1.2,
+  STALE_WRONG_RAMP_DAYS: 30,
   UNANSWERED_WEIGHT: 1.4,
   WRONG_SIMILAR_BOOST_WEIGHT: 1.3,
   WEAKNESS_BOOST_MAX_DELTA: 0.3,
@@ -26,6 +28,7 @@ export const QUESTION_SELECTION_CONFIG = Object.freeze({
 
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_FALLBACK_FIELD = "__fallback__";
+const reverseSimilarCache = new WeakMap();
 
 export function medianOfPositiveValues(values) {
   const positiveValues = Array.from(values || [])
@@ -61,17 +64,25 @@ export function calculateAttemptWeight({
   ) {
     return 1;
   }
+  const maxBoostAttempts = Number(
+    config?.ATTEMPT_BOOST_MAX_ATTEMPTS ?? QUESTION_SELECTION_CONFIG.ATTEMPT_BOOST_MAX_ATTEMPTS,
+  );
+  if (Number.isFinite(maxBoostAttempts) && attemptCount > maxBoostAttempts) {
+    return 1;
+  }
+  const pseudocount = Number(
+    config?.ATTEMPT_WEIGHT_PSEUDOCOUNT ?? QUESTION_SELECTION_CONFIG.ATTEMPT_WEIGHT_PSEUDOCOUNT,
+  );
+  const maxWeight = Number(
+    config?.ATTEMPT_WEIGHT_MAX ?? QUESTION_SELECTION_CONFIG.ATTEMPT_WEIGHT_MAX,
+  );
   const rawWeight = Math.sqrt(
-    (median + config.ATTEMPT_WEIGHT_PSEUDOCOUNT) /
-      (attemptCount + config.ATTEMPT_WEIGHT_PSEUDOCOUNT),
+    (maxBoostAttempts + 1 + pseudocount) / (attemptCount + pseudocount),
   );
   if (!Number.isFinite(rawWeight) || rawWeight <= 0) {
     return 1;
   }
-  return Math.min(
-    Math.max(rawWeight, config.ATTEMPT_WEIGHT_MIN),
-    config.ATTEMPT_WEIGHT_MAX,
-  );
+  return Math.min(Math.max(rawWeight, 1), maxWeight);
 }
 
 export function getRecentAnsweredQuestionIds({
@@ -105,7 +116,47 @@ export function getRecentAnsweredQuestionIds({
   return recentIds;
 }
 
-export function getStaleWrongQuestionIds({
+export function calculateStaleWrongWeight({
+  lastCorrect,
+  answeredAt,
+  now = Date.now(),
+  config = QUESTION_SELECTION_CONFIG,
+}) {
+  if (lastCorrect !== false) {
+    return 1;
+  }
+  const currentTime = Number(now);
+  const answeredTime = Number(answeredAt);
+  const validDays =
+    Number(config?.RECENT_ANSWER_VALID_DAYS)
+    || QUESTION_SELECTION_CONFIG.RECENT_ANSWER_VALID_DAYS;
+  const validMs = validDays * MILLISECONDS_PER_DAY;
+  const answeredAge = currentTime - answeredTime;
+  if (
+    !Number.isFinite(currentTime)
+    || !Number.isFinite(answeredTime)
+    || answeredTime <= 0
+    || answeredAge <= validMs
+  ) {
+    return 1;
+  }
+  const maxWeight = Number(
+    config?.STALE_WRONG_WEIGHT ?? QUESTION_SELECTION_CONFIG.STALE_WRONG_WEIGHT,
+  );
+  if (!Number.isFinite(maxWeight) || maxWeight <= 1) {
+    return 1;
+  }
+  const rampDays = Number(
+    config?.STALE_WRONG_RAMP_DAYS ?? QUESTION_SELECTION_CONFIG.STALE_WRONG_RAMP_DAYS,
+  );
+  if (!Number.isFinite(rampDays) || rampDays <= 0) {
+    return maxWeight;
+  }
+  const extraDays = (answeredAge - validMs) / MILLISECONDS_PER_DAY;
+  return 1 + (maxWeight - 1) * Math.min(1, extraDays / rampDays);
+}
+
+export function getStaleWrongWeights({
   questions,
   getUserRecord = null,
   getAnsweredAt = null,
@@ -113,29 +164,30 @@ export function getStaleWrongQuestionIds({
   config = QUESTION_SELECTION_CONFIG,
 }) {
   const candidates = Array.isArray(questions) ? questions : [];
-  const currentTime = Number(now);
-  if (!Number.isFinite(currentTime) || typeof getUserRecord !== "function") {
-    return new Set();
+  const staleWrongWeights = new Map();
+  if (!Number.isFinite(Number(now)) || typeof getUserRecord !== "function") {
+    return staleWrongWeights;
   }
-  const validDays =
-    Number(config?.RECENT_ANSWER_VALID_DAYS)
-    || QUESTION_SELECTION_CONFIG.RECENT_ANSWER_VALID_DAYS;
-  const validMs = validDays * MILLISECONDS_PER_DAY;
-  const staleWrongIds = new Set();
   for (const question of candidates) {
     const record = getUserRecord(question);
-    if (record?.lastCorrect !== false) {
-      continue;
-    }
-    const answeredAt = Number(
-      typeof getAnsweredAt === "function" ? getAnsweredAt(question) : record?.answeredAt,
-    );
-    const answeredAge = currentTime - answeredAt;
-    if (Number.isFinite(answeredAt) && answeredAt > 0 && answeredAge > validMs) {
-      staleWrongIds.add(getQuestionId(question));
+    const answeredAt = typeof getAnsweredAt === "function"
+      ? getAnsweredAt(question)
+      : record?.answeredAt;
+    const weight = calculateStaleWrongWeight({
+      lastCorrect: record?.lastCorrect,
+      answeredAt,
+      now,
+      config,
+    });
+    if (weight > 1) {
+      staleWrongWeights.set(getQuestionId(question), weight);
     }
   }
-  return staleWrongIds;
+  return staleWrongWeights;
+}
+
+export function getStaleWrongQuestionIds(options) {
+  return new Set(getStaleWrongWeights(options).keys());
 }
 
 export function calculateWeaknessBoostWeight(score, config = QUESTION_SELECTION_CONFIG) {
@@ -266,6 +318,40 @@ export function getWrongSimilarQuestionIds({
   return result;
 }
 
+function getReverseSimilarNeighbors(similarData, limit) {
+  let byLimit = reverseSimilarCache.get(similarData);
+  if (!byLimit) {
+    byLimit = new Map();
+    reverseSimilarCache.set(similarData, byLimit);
+  }
+  let reverseMap = byLimit.get(limit);
+  if (reverseMap) {
+    return reverseMap;
+  }
+  reverseMap = new Map();
+  for (const [sourceId, entry] of Object.entries(similarData)) {
+    const cleanSource = String(sourceId || "").trim();
+    const top5 = entry?.top5;
+    if (!cleanSource || !Array.isArray(top5)) {
+      continue;
+    }
+    for (const rawNeighborId of top5.slice(0, limit)) {
+      const neighborId = String(rawNeighborId || "").trim();
+      if (!neighborId || neighborId === cleanSource) {
+        continue;
+      }
+      let sources = reverseMap.get(neighborId);
+      if (!sources) {
+        sources = [];
+        reverseMap.set(neighborId, sources);
+      }
+      sources.push(cleanSource);
+    }
+  }
+  byLimit.set(limit, reverseMap);
+  return reverseMap;
+}
+
 export function addSessionSimilarNeighbors(
   sessionSimilarIds,
   questionId,
@@ -275,15 +361,29 @@ export function addSessionSimilarNeighbors(
   if (!(sessionSimilarIds instanceof Set) || !similarData || typeof similarData !== "object") {
     return;
   }
-  const top5 = similarData[String(questionId || "").trim()]?.top5;
-  if (!Array.isArray(top5)) {
+  const cleanId = String(questionId || "").trim();
+  if (!cleanId) {
     return;
   }
   const limit = Math.max(0, Math.floor(Number(neighborLimit) || 0));
-  for (const rawNeighborId of top5.slice(0, limit)) {
-    const neighborId = String(rawNeighborId || "").trim();
-    if (neighborId) {
-      sessionSimilarIds.add(neighborId);
+  if (!limit) {
+    return;
+  }
+  const top5 = similarData[cleanId]?.top5;
+  if (Array.isArray(top5)) {
+    for (const rawNeighborId of top5.slice(0, limit)) {
+      const neighborId = String(rawNeighborId || "").trim();
+      if (neighborId && neighborId !== cleanId) {
+        sessionSimilarIds.add(neighborId);
+      }
+    }
+  }
+  const reverseSources = getReverseSimilarNeighbors(similarData, limit).get(cleanId);
+  if (reverseSources) {
+    for (const sourceId of reverseSources) {
+      if (sourceId !== cleanId) {
+        sessionSimilarIds.add(sourceId);
+      }
     }
   }
 }
@@ -380,6 +480,7 @@ export function buildQuestionSelectionWeights({
   attemptStatsAvailable = false,
   recentQuestionIds = new Set(),
   staleWrongQuestionIds = new Set(),
+  staleWrongWeights = null,
   getUserRecord = null,
   wrongSimilarQuestionIds = new Set(),
   weaknessScores = null,
@@ -409,6 +510,7 @@ export function buildQuestionSelectionWeights({
     config?.WRONG_SIMILAR_BOOST_WEIGHT ?? QUESTION_SELECTION_CONFIG.WRONG_SIMILAR_BOOST_WEIGHT,
   );
   const useWeaknessScores = weaknessScores instanceof Map;
+  const useStaleWrongMap = staleWrongWeights instanceof Map;
   const weights = new Map();
   for (const question of candidates) {
     const questionId = getQuestionId(question);
@@ -426,13 +528,17 @@ export function buildQuestionSelectionWeights({
     const recentWeight = recentQuestionIds.has(questionId)
       ? config.RECENT_ANSWER_WEIGHT
       : 1;
-    const staleWrongWeight = staleWrongQuestionIds.has(questionId)
-      ? staleWrongBoost
-      : 1;
+    const staleWrongWeight = useStaleWrongMap
+      ? (staleWrongWeights.get(questionId) ?? 1)
+      : (staleWrongQuestionIds.has(questionId) ? staleWrongBoost : 1);
     const weaknessBoostWeight = useWeaknessScores
       ? calculateWeaknessBoostWeight(weaknessScores.get(questionId), config)
       : (wrongSimilarQuestionIds.has(questionId) ? wrongSimilarBoost : 1);
-    const combinedWeight = attemptWeight * unansweredWeight * recentWeight * staleWrongWeight * weaknessBoostWeight;
+    const rawPersonalWeight = unansweredWeight * recentWeight * staleWrongWeight * weaknessBoostWeight;
+    const personalWeight = Number.isFinite(rawPersonalWeight) && rawPersonalWeight > 0
+      ? rawPersonalWeight
+      : 1;
+    const combinedWeight = attemptWeight * personalWeight;
     weights.set(questionId, {
       attemptWeight,
       unansweredWeight,
@@ -440,6 +546,7 @@ export function buildQuestionSelectionWeights({
       staleWrongWeight,
       weaknessBoostWeight,
       wrongSimilarWeight: weaknessBoostWeight,
+      personalWeight,
       finalWeight:
         Number.isFinite(combinedWeight) && combinedWeight > 0
           ? combinedWeight
@@ -557,7 +664,7 @@ export function selectWeightedQuestionSet({
     now,
     config,
   });
-  const staleWrongQuestionIds = getStaleWrongQuestionIds({
+  const staleWrongWeights = getStaleWrongWeights({
     questions: candidates,
     getUserRecord,
     getAnsweredAt,
@@ -578,7 +685,7 @@ export function selectWeightedQuestionSet({
     attemptCounts,
     attemptStatsAvailable,
     recentQuestionIds,
-    staleWrongQuestionIds,
+    staleWrongWeights,
     getUserRecord,
     wrongSimilarQuestionIds,
     weaknessScores,
@@ -617,10 +724,11 @@ export function selectWeightedQuestionSet({
       return null;
     }
     const selectedField = weightedPickOne(remainingFields, {
-      getWeight: ([, remaining]) => remaining.reduce(
-        (total, item) => total + (sessionSimilarIds.has(getQuestionId(item)) ? similarPenalty : 1),
-        0,
-      ),
+      getWeight: ([, remaining]) => remaining.reduce((total, item) => {
+        const id = getQuestionId(item);
+        const base = weights.get(id)?.personalWeight ?? 1;
+        return total + (sessionSimilarIds.has(id) ? base * similarPenalty : base);
+      }, 0),
       random,
     });
     const remainingQuestions = selectedField?.[1];

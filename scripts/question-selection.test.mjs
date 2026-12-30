@@ -8,11 +8,13 @@ import {
   buildQuestionSelectionWeights,
   calculateAttemptWeight,
   calculateQuantileExponent,
+  calculateStaleWrongWeight,
   calculateWeaknessBoostWeight,
   createCalculationLimiter,
   filterCandidatesByCalculationLimit,
   getRecentAnsweredQuestionIds,
   getStaleWrongQuestionIds,
+  getStaleWrongWeights,
   getWrongSimilarQuestionIds,
   groupQuestionsBySelectionField,
   medianOfPositiveValues,
@@ -56,9 +58,12 @@ test("0回の問題は新規問題として高い回答回数補正を受ける"
   assert.ok(weight > 1);
 });
 
-test("回答回数補正は0.75から1.75の範囲に収まる", () => {
-  assert.equal(calculateAttemptWeight({ attempts: 1_000_000_000, fieldMedian: 1 }), 0.75);
-  assert.equal(calculateAttemptWeight({ attempts: 0, fieldMedian: 1_000_000_000 }), 1.75);
+test("回答回数補正は30回以下だけ1.0超〜1.75で優先し31回以上は1になる", () => {
+  assert.equal(calculateAttemptWeight({ attempts: 0, fieldMedian: 100 }), 1.75);
+  assert.ok(calculateAttemptWeight({ attempts: 10, fieldMedian: 100 }) > 1);
+  assert.ok(calculateAttemptWeight({ attempts: 30, fieldMedian: 100 }) > 1);
+  assert.equal(calculateAttemptWeight({ attempts: 31, fieldMedian: 100 }), 1);
+  assert.equal(calculateAttemptWeight({ attempts: 1_000_000_000, fieldMedian: 1 }), 1);
 });
 
 test("統計を利用できない場合は回答回数補正が1になる", () => {
@@ -600,19 +605,31 @@ test("calculateWeaknessBoostWeight maps propagated scores smoothly into [1.0, 1.
   assert.ok(calculateWeaknessBoostWeight(10) > 1.299 && calculateWeaknessBoostWeight(10) <= 1.3);
 });
 
-test("getStaleWrongQuestionIds and buildQuestionSelectionWeights boost 31+ day wrong answers by 1.2x and apply weaknessScores", () => {
+test("calculateStaleWrongWeight ramps gradually from day 31 to cap 1.2 at day 60+", () => {
+  const now = Date.UTC(2026, 11, 30);
+  assert.equal(calculateStaleWrongWeight({ lastCorrect: false, answeredAt: now - 30 * DAY, now }), 1);
+  assert.ok(Math.abs(calculateStaleWrongWeight({ lastCorrect: false, answeredAt: now - 31 * DAY, now }) - (1 + 0.2 * (1 / 30))) < 1e-12);
+  assert.ok(Math.abs(calculateStaleWrongWeight({ lastCorrect: false, answeredAt: now - 45 * DAY, now }) - 1.1) < 1e-12);
+  assert.equal(calculateStaleWrongWeight({ lastCorrect: false, answeredAt: now - 60 * DAY, now }), 1.2);
+  assert.equal(calculateStaleWrongWeight({ lastCorrect: false, answeredAt: now - 90 * DAY, now }), 1.2);
+  assert.equal(calculateStaleWrongWeight({ lastCorrect: true, answeredAt: now - 60 * DAY, now }), 1);
+});
+
+test("getStaleWrongWeights and buildQuestionSelectionWeights apply gradual stale-wrong ramp, weaknessScores, and separate personalWeight", () => {
   const now = Date.UTC(2026, 11, 30);
   const questions = [
     question("recent_wrong", "a"),
     question("boundary_wrong", "a"),
-    question("stale_wrong", "a"),
+    question("stale_wrong_31", "a"),
+    question("stale_wrong_60", "a"),
     question("stale_correct", "a"),
     question("unseen_weak", "a"),
   ];
   const records = new Map([
     ["recent_wrong", { attempts: 1, correct: 0, lastCorrect: false, answeredAt: now - 5 * DAY }],
     ["boundary_wrong", { attempts: 1, correct: 0, lastCorrect: false, answeredAt: now - 30 * DAY }],
-    ["stale_wrong", { attempts: 1, correct: 0, lastCorrect: false, answeredAt: now - 31 * DAY }],
+    ["stale_wrong_31", { attempts: 1, correct: 0, lastCorrect: false, answeredAt: now - 31 * DAY }],
+    ["stale_wrong_60", { attempts: 1, correct: 0, lastCorrect: false, answeredAt: now - 60 * DAY }],
     ["stale_correct", { attempts: 1, correct: 1, lastCorrect: true, answeredAt: now - 40 * DAY }],
     ["unseen_weak", { attempts: 0, correct: 0, lastCorrect: null, answeredAt: null }],
   ]);
@@ -620,11 +637,14 @@ test("getStaleWrongQuestionIds and buildQuestionSelectionWeights boost 31+ day w
   const getAnsweredAt = (item) => records.get(item.id).answeredAt;
   const recentIds = getRecentAnsweredQuestionIds({ questions, getAnsweredAt, now });
   const staleIds = getStaleWrongQuestionIds({ questions, getUserRecord, getAnsweredAt, now });
+  const staleWeights = getStaleWrongWeights({ questions, getUserRecord, getAnsweredAt, now });
   assert.deepEqual([...recentIds].sort(), ["boundary_wrong", "recent_wrong"]);
-  assert.deepEqual([...staleIds], ["stale_wrong"]);
+  assert.deepEqual([...staleIds].sort(), ["stale_wrong_31", "stale_wrong_60"]);
+  assert.ok(Math.abs(staleWeights.get("stale_wrong_31") - (1 + 0.2 * (1 / 30))) < 1e-12);
+  assert.equal(staleWeights.get("stale_wrong_60"), 1.2);
 
   const weaknessScores = new Map([
-    ["stale_wrong", 0.3],
+    ["stale_wrong_60", 0.3],
     ["unseen_weak", 0.12],
     ["stale_correct", -0.2],
   ]);
@@ -636,8 +656,10 @@ test("getStaleWrongQuestionIds and buildQuestionSelectionWeights boost 31+ day w
   const { weights } = buildQuestionSelectionWeights({
     questions,
     fieldByQuestionId,
+    attemptCounts: new Map([["unseen_weak", 0], ["stale_wrong_60", 50]]),
+    attemptStatsAvailable: true,
     recentQuestionIds: recentIds,
-    staleWrongQuestionIds: staleIds,
+    staleWrongWeights: staleWeights,
     getUserRecord,
     weaknessScores,
   });
@@ -645,31 +667,55 @@ test("getStaleWrongQuestionIds and buildQuestionSelectionWeights boost 31+ day w
   assert.equal(weights.get("recent_wrong").staleWrongWeight, 1);
   assert.equal(weights.get("boundary_wrong").recentWeight, 0.25);
   assert.equal(weights.get("boundary_wrong").staleWrongWeight, 1);
-  assert.equal(weights.get("stale_wrong").recentWeight, 1);
-  assert.equal(weights.get("stale_wrong").staleWrongWeight, 1.2);
-  assert.ok(Math.abs(weights.get("stale_wrong").weaknessBoostWeight - calculateWeaknessBoostWeight(0.3)) < 1e-12);
-  assert.ok(Math.abs(weights.get("stale_wrong").finalWeight - 1.2 * calculateWeaknessBoostWeight(0.3)) < 1e-12);
+  assert.equal(weights.get("stale_wrong_60").recentWeight, 1);
+  assert.equal(weights.get("stale_wrong_60").staleWrongWeight, 1.2);
+  assert.equal(weights.get("stale_wrong_60").attemptWeight, 1);
+  assert.ok(Math.abs(weights.get("stale_wrong_60").weaknessBoostWeight - calculateWeaknessBoostWeight(0.3)) < 1e-12);
+  assert.ok(Math.abs(weights.get("stale_wrong_60").personalWeight - 1.2 * calculateWeaknessBoostWeight(0.3)) < 1e-12);
+  assert.ok(Math.abs(weights.get("stale_wrong_60").finalWeight - 1.2 * calculateWeaknessBoostWeight(0.3)) < 1e-12);
   assert.equal(weights.get("stale_correct").staleWrongWeight, 1);
   assert.equal(weights.get("stale_correct").weaknessBoostWeight, 1);
   assert.equal(weights.get("unseen_weak").unansweredWeight, 1.4);
-  assert.ok(Math.abs(weights.get("unseen_weak").weaknessBoostWeight - calculateWeaknessBoostWeight(0.12)) < 1e-12);
+  assert.equal(weights.get("unseen_weak").attemptWeight, 1.75);
+  assert.ok(Math.abs(weights.get("unseen_weak").personalWeight - 1.4 * calculateWeaknessBoostWeight(0.12)) < 1e-12);
+  assert.ok(Math.abs(weights.get("unseen_weak").finalWeight - 1.75 * weights.get("unseen_weak").personalWeight) < 1e-12);
 
-  // selectWeightedQuestionSet with weaknessScores=null and wrongQuestionIds=null gives neutral 1.0x weakness boost
-  const selected = selectWeightedQuestionSet({
-    questions: [question("w1", "a"), question("n1", "a")],
-    count: 2,
-    selectedFieldIds: ["a"],
+  // Stage-1 field selection uses personalWeight (not attemptWeight)
+  // Field 'a' has 1 recent answered (0.25) and field 'b' has 1 unseen (1.4): random 0.20 exceeds 0.25/1.65 (~0.1515) -> picks 'b'
+  const fieldPicked = selectWeightedQuestionSet({
+    questions: [question("a_recent", "a"), question("b_unseen", "b")],
+    count: 1,
+    selectedFieldIds: ["a", "b"],
     fieldOrder: FIELD_ORDER,
-    getUserRecord: (item) => ({ attempts: item.id === "w1" ? 1 : 0, correct: 0, lastCorrect: item.id === "w1" ? false : null, answeredAt: item.id === "w1" ? now - 31 * DAY : null }),
-    getAnsweredAt: (item) => (item.id === "w1" ? now - 31 * DAY : null),
-    similarData: { w1: { top5: ["n1"] } },
+    getUserRecord: (item) => (
+      item.id === "a_recent"
+        ? { attempts: 1, correct: 1, lastCorrect: true, answeredAt: now - 5 * DAY }
+        : { attempts: 0, correct: 0, lastCorrect: null, answeredAt: null }
+    ),
+    getAnsweredAt: (item) => (item.id === "a_recent" ? now - 5 * DAY : null),
+    attemptCounts: new Map([["a_recent", 0], ["b_unseen", 50]]),
+    attemptStatsAvailable: true,
     now,
-    random: () => 0,
+    random: sequenceRandom([0.20, 0]),
   });
-  assert.equal(selected.length, 2);
+  assert.equal(fieldPicked[0].id, "b_unseen");
+
+  // New question attemptWeight=1.75 in field 'a' does NOT inflate field 'a' Stage-1 share above 0.50
+  const unbiasedField = selectWeightedQuestionSet({
+    questions: [question("a_new", "a"), question("b_old", "b")],
+    count: 1,
+    selectedFieldIds: ["a", "b"],
+    fieldOrder: FIELD_ORDER,
+    getUserRecord: () => ({ attempts: 0, correct: 0, lastCorrect: null, answeredAt: null }),
+    attemptCounts: new Map([["a_new", 0], ["b_old", 50]]),
+    attemptStatsAvailable: true,
+    now,
+    random: sequenceRandom([0.55, 0]),
+  });
+  assert.equal(unbiasedField[0].id, "b_old");
 });
 
-test("A1: in-session similar suppression lowers both field and question weights and still picks when all are similar", () => {
+test("A1: in-session similar suppression lowers both field and question weights bidirectionally and still picks when all are similar", () => {
   const questions = [
     question("a1", "a"),
     question("a1_sim", "a"),
@@ -703,9 +749,16 @@ test("A1: in-session similar suppression lowers both field and question weights 
   assert.equal(allSim.length, 2);
 
   const neighborSet = new Set();
-  addSessionSimilarNeighbors(neighborSet, "x1", { x1: { top5: ["n1", "n2", "n3", "n4", "n5", "n6"] } });
-  assert.equal(neighborSet.size, 5);
+  const graph = {
+    x1: { top5: ["n1", "n2", "n3", "n4", "n5", "n6"] },
+    rev: { top5: ["x1"] },
+  };
+  addSessionSimilarNeighbors(neighborSet, "x1", graph);
+  // Forward top5 (5 items) + reverse one-way edge (rev -> x1)
+  assert.equal(neighborSet.size, 6);
   assert.equal(neighborSet.has("n6"), false);
+  assert.equal(neighborSet.has("rev"), true);
+  assert.equal(neighborSet.has("x1"), false);
 });
 
 test("A4: calculation limiter blocks consecutive calc, caps at max(1, floor(n/5)), relaxes above 40%, and falls back gracefully", () => {

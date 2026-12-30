@@ -2,7 +2,7 @@ import {
   QUESTION_SELECTION_CONFIG,
   calculateQuantileExponent,
   selectWeightedQuestionSet,
-} from "./question-selection.js?v=2026123008";
+} from "./question-selection.js?v=2026123010";
 import {
   buildExplanation,
   createQuestionView,
@@ -15,7 +15,7 @@ import {
   buildWeaknessWeights,
   isWeaknessUnlocked,
   selectWeaknessQuestionSet,
-} from "./weakness-selection.js?v=2026123009";
+} from "./weakness-selection.js?v=2026123010";
 import {
   ACCURACY_MAX,
   ACCURACY_MIN,
@@ -52,7 +52,7 @@ import {
   recordRecommendationClick,
   recordRecommendationImpression,
   selectSummaryRecommendation,
-} from "./recommendations.js?v=2026123009";
+} from "./recommendations.js?v=2026123010";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -1127,7 +1127,7 @@ function bindStartControls() {
       if (
         !readerFrame
         && state.questionDataStatus === "ready"
-        && learningRecord.getEverWrongQuestionIds().length > 0
+        && isWeaknessUnlocked(learningRecord.getEverWrongQuestionIds())
         && !similarQuestionsLoader.getCachedData()
       ) {
         void loadSimilarQuestions()
@@ -1868,13 +1868,16 @@ function getQuestionModeValue() {
 function updateQuestionModeAvailability() {
   const input = questionMode.querySelector("input[value='weakness']");
   const note = document.querySelector("#weaknessModeNote");
-  const hasEverWrong = learningRecord.getEverWrongQuestionIds().length > 0;
-  const similarData = hasEverWrong ? similarQuestionsLoader.getCachedData() : null;
-  const evaluationReady = !hasEverWrong || Boolean(similarData && state.allQuestions.length);
-  const weaknessWeights = hasEverWrong && similarData && state.allQuestions.length
+  const everWrongIds = learningRecord.getEverWrongQuestionIds();
+  const hasEnoughEverWrong = isWeaknessUnlocked(everWrongIds);
+  const similarData = hasEnoughEverWrong ? similarQuestionsLoader.getCachedData() : null;
+  const evaluationReady = !hasEnoughEverWrong || Boolean(similarData && state.allQuestions.length);
+  const weaknessWeights = hasEnoughEverWrong && similarData && state.allQuestions.length
     ? (getCachedWeaknessResult(similarData)?.weights ?? new Map())
     : null;
-  const unlocked = hasEverWrong && evaluationReady && isWeaknessUnlocked(weaknessWeights);
+  const unlocked = hasEnoughEverWrong
+    && evaluationReady
+    && isWeaknessUnlocked(weaknessWeights, everWrongIds);
   input.disabled = !unlocked;
   note.hidden = unlocked;
   weaknessModeLabel.textContent = unlocked

@@ -6,7 +6,7 @@ import {
   isCalculationQuestion,
   partitionQuestionsByAccuracyQuantiles,
   weightedPickOne,
-} from "./question-selection.js?v=2026123008";
+} from "./question-selection.js?v=2026123010";
 
 export const WEAKNESS_SELECTION_CONFIG = Object.freeze({
   UNLOCK_COUNT: 5,
@@ -44,19 +44,38 @@ export function getAnswerSelectionFactor(record, config = WEAKNESS_SELECTION_CON
   return record.lastCorrect === false ? config.WRONG_FACTOR : config.CORRECT_FACTOR;
 }
 
-export function isWeaknessUnlocked(target, config = WEAKNESS_SELECTION_CONFIG) {
-  const unlockCount = config.UNLOCK_COUNT;
-  if (typeof target === "number") {
-    return Number.isFinite(target) && target >= unlockCount;
+function countWeaknessItems(value) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : 0;
   }
-  if (target instanceof Map) {
+  if (value instanceof Map) {
     let count = 0;
-    for (const value of target.values()) {
-      if (Number.isFinite(value) && value > 0) count += 1;
+    for (const entryValue of value.values()) {
+      if (Number.isFinite(entryValue) && entryValue > 0) count += 1;
     }
-    return count >= unlockCount;
+    return count;
   }
-  return new Set(target).size >= unlockCount;
+  if (value != null && typeof value[Symbol.iterator] === "function") {
+    return new Set(value).size;
+  }
+  return 0;
+}
+
+export function isWeaknessUnlocked(target, everWrongOrConfig = undefined, maybeConfig = undefined) {
+  const isConfigObject = everWrongOrConfig != null
+    && typeof everWrongOrConfig === "object"
+    && !(everWrongOrConfig instanceof Map)
+    && typeof everWrongOrConfig[Symbol.iterator] !== "function"
+    && "UNLOCK_COUNT" in everWrongOrConfig;
+  const config = isConfigObject ? everWrongOrConfig : (maybeConfig ?? WEAKNESS_SELECTION_CONFIG);
+  const unlockCount = Number(config?.UNLOCK_COUNT ?? WEAKNESS_SELECTION_CONFIG.UNLOCK_COUNT);
+  if (countWeaknessItems(target) < unlockCount) {
+    return false;
+  }
+  if (!isConfigObject && everWrongOrConfig !== undefined && everWrongOrConfig !== null) {
+    return countWeaknessItems(everWrongOrConfig) >= unlockCount;
+  }
+  return true;
 }
 
 function uniqueStringIds(questionIds) {
@@ -97,6 +116,7 @@ function getOrBuildAdjacencyGraph(similarData, ids, neighborLimit) {
   }
   const stride = Math.max(1, limit);
   const neighbors = new Int32Array(count * stride).fill(-1);
+  const edgeWeights = new Float64Array(count * stride);
   const degrees = new Uint8Array(count);
   const inDegrees = new Uint16Array(count);
 
@@ -107,6 +127,7 @@ function getOrBuildAdjacencyGraph(similarData, ids, neighborLimit) {
       const base = i * stride;
       const sliceEnd = Math.min(limit, top5.length);
       let deg = 0;
+      let rawSum = 0;
       for (let j = 0; j < sliceEnd; j += 1) {
         const targetIndex = idToIndex.get(String(top5[j]));
         if (targetIndex === undefined) continue;
@@ -118,15 +139,23 @@ function getOrBuildAdjacencyGraph(similarData, ids, neighborLimit) {
           }
         }
         if (duplicate) continue;
+        const rankWeight = limit - j;
         neighbors[base + deg] = targetIndex;
+        edgeWeights[base + deg] = rankWeight;
+        rawSum += rankWeight;
         inDegrees[targetIndex] += 1;
         deg += 1;
+      }
+      if (rawSum > 0) {
+        for (let k = 0; k < deg; k += 1) {
+          edgeWeights[base + k] /= rawSum;
+        }
       }
       degrees[i] = deg;
     }
   }
 
-  const graph = { ids, idToIndex, neighborLimit: limit, stride, neighbors, degrees, inDegrees };
+  const graph = { ids, idToIndex, neighborLimit: limit, stride, neighbors, edgeWeights, degrees, inDegrees };
   if (useCache) {
     adjacencyGraphCache.set(similarData, graph);
   }
@@ -145,7 +174,7 @@ export function buildWeaknessWeights({
   const count = ids.length;
   const limit = Number(config?.NEIGHBOR_LIMIT ?? WEAKNESS_SELECTION_CONFIG.NEIGHBOR_LIMIT);
   const graph = getOrBuildAdjacencyGraph(similarData, ids, limit);
-  const { idToIndex, stride, neighbors, degrees, inDegrees } = graph;
+  const { idToIndex, stride, neighbors, edgeWeights, degrees, inDegrees } = graph;
 
   const recordsByIndex = new Map();
   const recordForIndex = (index) => {
@@ -186,16 +215,15 @@ export function buildWeaknessWeights({
   );
   const dampHubs = limit > 0 && Number.isFinite(hubExponent) && hubExponent > 0;
 
-  // Sparse, directed 2-hop propagation using flat TypedArrays with one-sided hub dampening.
+  // Sparse, directed 2-hop propagation using rank-weighted TypedArrays with one-sided hub dampening.
   const d1Arr = new Float64Array(count);
   for (let i = 0; i < count; i += 1) {
     const weight = initArr[i];
     const deg = degrees[i];
     if (weight === 0 || deg === 0) continue;
-    const share = weight / deg;
     const base = i * stride;
     for (let j = 0; j < deg; j += 1) {
-      d1Arr[neighbors[base + j]] += share;
+      d1Arr[neighbors[base + j]] += weight * edgeWeights[base + j];
     }
   }
   if (dampHubs) {
@@ -211,10 +239,9 @@ export function buildWeaknessWeights({
     const weight = d1Arr[i];
     const deg = degrees[i];
     if (weight === 0 || deg === 0) continue;
-    const share = weight / deg;
     const base = i * stride;
     for (let j = 0; j < deg; j += 1) {
-      d2Arr[neighbors[base + j]] += share;
+      d2Arr[neighbors[base + j]] += weight * edgeWeights[base + j];
     }
   }
   if (dampHubs) {

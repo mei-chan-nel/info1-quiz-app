@@ -24,7 +24,7 @@ test("initial weights and final factors have separate roles, including migrated 
   }
 });
 
-test("two sparse hops add positive and negative directed paths before thresholding and correction", () => {
+test("two sparse hops add positive and negative rank-weighted directed paths before thresholding and correction", () => {
   const records = { a: record(1, 0, false), b: record(2, 1, true), c: record(3, 3, true) };
   const similarData = {
     a: { top5: ["b", "c", "d", "e", "f"], additional: ["ignored"] },
@@ -38,43 +38,60 @@ test("two sparse hops add positive and negative directed paths before thresholdi
     getRecord: (id) => records[id] || record(),
     similarData,
   });
-  close(result.directWeights.get("a"), -0.3 / 5);
-  close(result.directWeights.get("b"), (1 - 0.3) / 5);
-  close(result.directWeights.get("c"), 1 / 5);
-  close(result.secondWeights.get("a"), (0.14 + 0.2) / 5);
-  close(result.propagatedWeights.get("a"), 0.3 * 1 + 0.6 * -0.06 + 0.1 * 0.068);
-  close(result.propagatedWeights.get("b"), 0.6 * 0.14 + 0.1 * ((-0.06 + 0.2) / 5));
-  close(result.propagatedWeights.get("c"), 0.3 * -0.3 + 0.6 * 0.2 + 0.1 * ((-0.06 + 0.14) / 5));
-  close(result.propagatedWeights.get("d"), 0.6 * 0.14 + 0.1 * ((-0.06 + 0.14 + 0.2) / 5));
+  const d1a = -0.3 * (5 / 15);
+  const d1b = 1 * (5 / 15) + -0.3 * (4 / 15);
+  const d1c = 1 * (4 / 15);
+  const d1d = (1 + -0.3) * (3 / 15);
+  const d1f = (1 + -0.3) * (1 / 15);
+  const d2a = (d1b + d1c) * (5 / 15);
+  const d2b = d1a * (5 / 15) + d1c * (4 / 15);
+  const d2c = (d1a + d1b) * (4 / 15);
+  const d2d = (d1a + d1b + d1c) * (3 / 15);
+  const d2f = (d1a + d1b + d1c) * (1 / 15);
+
+  close(result.directWeights.get("a"), d1a);
+  close(result.directWeights.get("b"), d1b);
+  close(result.directWeights.get("c"), d1c);
+  close(result.directWeights.get("f"), d1f);
+  close(result.secondWeights.get("a"), d2a);
+  close(result.propagatedWeights.get("a"), 0.3 * 1 + 0.6 * d1a + 0.1 * d2a);
+  close(result.propagatedWeights.get("b"), 0.6 * d1b + 0.1 * d2b);
+  close(result.propagatedWeights.get("c"), 0.3 * -0.3 + 0.6 * d1c + 0.1 * d2c);
+  close(result.propagatedWeights.get("d"), 0.6 * d1d + 0.1 * d2d);
+  close(result.propagatedWeights.get("f"), 0.6 * d1f + 0.1 * d2f);
+  assert.ok(result.directWeights.get("c") > result.directWeights.get("f"));
   close(result.weights.get("a"), result.propagatedWeights.get("a") * 0.1);
   close(result.weights.get("b"), result.propagatedWeights.get("b") * 0.05);
-  // c propagated score (~0.0316) is below POOL_THRESHOLD (0.05), so excluded from weights but kept in propagatedWeights.
-  assert.equal(result.weights.has("c"), false);
+  close(result.weights.get("c"), result.propagatedWeights.get("c") * 0.05);
   close(result.weights.get("d"), result.propagatedWeights.get("d"));
+  // Rank-5 neighbor f falls below POOL_THRESHOLD (0.05), so excluded from weights but kept in propagatedWeights.
+  assert.equal(result.weights.has("f"), false);
   assert.equal(result.weights.has("ignored"), false);
 });
 
 test("negative propagation damps accidental wrongs below pool threshold and excludes isolated 2-hop noise", () => {
-  const ids = ["w", "c1", "c2", "t", "h2", "x1", "x2", "x3", "x4"];
+  const ids = ["w", "c1", "c2", "c3", "t", "h2", "x1", "x2", "x3", "x4"];
   const similarData = {
     w: { top5: ["t", "x1", "x2", "x3", "x4"] },
     c1: { top5: ["t", "x1", "x2", "x3", "x4"] },
     c2: { top5: ["t", "x1", "x2", "x3", "x4"] },
+    c3: { top5: ["t", "x1", "x2", "x3", "x4"] },
     t: { top5: ["h2", "x1", "x2", "x3", "x4"] },
   };
   const records = {
     w: record(1, 0, false),
     c1: record(1, 1, true),
     c2: record(1, 1, true),
+    c3: record(1, 1, true),
   };
-  // With 2 correct neighbors sharing target t: 0.6 * ((1 - 0.3 - 0.3) / 5) = 0.048 < 0.05
+  // Rank-1 weight is 5/15 = 1/3; with 3 correct neighbors sharing target t: 0.6 * ((1 - 0.9) / 3) = 0.02 < 0.05
   const damped = buildWeaknessWeights({
     questionIds: ids,
-    answeredQuestionIds: ["w", "c1", "c2"],
+    answeredQuestionIds: ["w", "c1", "c2", "c3"],
     getRecord: (id) => records[id] || record(),
     similarData,
   });
-  close(damped.propagatedWeights.get("t"), 0.048);
+  close(damped.propagatedWeights.get("t"), 0.02);
   assert.equal(damped.weights.has("t"), false);
   assert.ok(damped.propagatedWeights.get("h2") > 0 && damped.propagatedWeights.get("h2") < 0.05);
   assert.equal(damped.weights.has("h2"), false);
@@ -83,7 +100,7 @@ test("negative propagation damps accidental wrongs below pool threshold and excl
   // Repeated calls reuse cached TypedArray graph; different similarData or questionIds rebuild cleanly
   const repeat = buildWeaknessWeights({
     questionIds: ids,
-    answeredQuestionIds: ["w", "c1", "c2"],
+    answeredQuestionIds: ["w", "c1", "c2", "c3"],
     getRecord: (id) => records[id] || record(),
     similarData,
   });
@@ -186,15 +203,20 @@ test("short pools never add zero-weight questions or duplicates", () => {
   assert.equal(selectWeaknessQuestionSet({ questions, count: 5, weights: new Map() }).length, 0);
 });
 
-test("isWeaknessUnlocked supports numeric target counts and Maps while ignoring non-positive entries", () => {
+test("isWeaknessUnlocked supports numeric target counts, Maps, and combined AND checks", () => {
   assert.equal(isWeaknessUnlocked(4), false);
   assert.equal(isWeaknessUnlocked(5), true);
   assert.equal(isWeaknessUnlocked(NaN), false);
   assert.equal(isWeaknessUnlocked(new Map([["a", 1], ["b", 1], ["c", 1], ["d", 1], ["e", 0], ["f", -0.2]])), false);
   assert.equal(isWeaknessUnlocked(new Map([["a", 0.1], ["b", 0.2], ["c", 0.3], ["d", 0.4], ["e", 0.5]])), true);
+  // Combined AND check: both target count and ever-wrong count must be >= 5
+  const fiveTargets = new Map([["a", 0.1], ["b", 0.2], ["c", 0.3], ["d", 0.4], ["e", 0.5]]);
+  assert.equal(isWeaknessUnlocked(fiveTargets, ["w1", "w2", "w3", "w4"]), false);
+  assert.equal(isWeaknessUnlocked(new Map([["a", 0.1], ["b", 0.2]]), ["w1", "w2", "w3", "w4", "w5"]), false);
+  assert.equal(isWeaknessUnlocked(fiveTargets, ["w1", "w2", "w3", "w4", "w5"]), true);
 });
 
-test("hub dampening scales incoming 1-hop and 2-hop propagation by sqrt(limit/inDegree) only when inDegree > limit", () => {
+test("hub dampening scales incoming rank-weighted 1-hop and 2-hop propagation by sqrt(limit/inDegree) only when inDegree > limit", () => {
   const sources = Array.from({ length: 10 }, (_, i) => `s${i}`);
   const ids = [...sources, "hub", "normal", "tail"];
   const similarData = {
@@ -217,14 +239,14 @@ test("hub dampening scales incoming 1-hop and 2-hop propagation by sqrt(limit/in
     getRecord: (id) => (id === "s0" ? record(1, 0, false) : record()),
     similarData,
   });
-  // s0 sends 0.5 to hub (inDegree=10 -> scaled by sqrt(5/10)) and 0.5 to normal (inDegree=1 -> unscaled).
-  close(directWeights.get("normal"), 0.5);
-  close(directWeights.get("hub"), 0.5 * Math.sqrt(5 / 10));
+  // s0 sends rank weight 5/9 to hub (inDegree=10 -> scaled by sqrt(5/10)) and 4/9 to normal (inDegree=1 -> unscaled).
+  close(directWeights.get("normal"), 4 / 9);
+  close(directWeights.get("hub"), (5 / 9) * Math.sqrt(5 / 10));
   // tail has inDegree=2 (<= 5), so it receives undamped sum from damped hub + undamped normal.
-  close(secondWeights.get("tail"), 0.5 + 0.5 * Math.sqrt(5 / 10));
+  close(secondWeights.get("tail"), (4 / 9) + (5 / 9) * Math.sqrt(5 / 10));
 });
 
-test("full real network has five valid directed neighbors and hub-damped computation stays bounded", () => {
+test("full real network has five valid directed neighbors and hub-damped rank-weighted computation stays bounded", () => {
   const questions = JSON.parse(readFileSync(new URL("../data/questions/completed_questions.json", import.meta.url)));
   const similarData = JSON.parse(readFileSync(new URL("../data/questions/similar_questions_compact.json", import.meta.url)));
   const ids = questions.map((question) => question.id);
@@ -250,7 +272,12 @@ test("full real network has five valid directed neighbors and hub-damped computa
   const topHubId = [...inDegrees.entries()].sort((a, b) => b[1] - a[1])[0][0];
   const topHubDegree = inDegrees.get(topHubId);
   assert.ok(topHubDegree > 5);
-  close(directWeights.get(topHubId), (topHubDegree / 5) * Math.sqrt(5 / topHubDegree));
+  let expectedRawIncoming = 0;
+  for (const id of ids) {
+    const rank = similarData[id].top5.indexOf(topHubId);
+    if (rank >= 0) expectedRawIncoming += (5 - rank) / 15;
+  }
+  close(directWeights.get(topHubId), expectedRawIncoming * Math.sqrt(5 / topHubDegree));
 });
 
 test("quantile weakness selection partitions only positive-weight candidates easy-to-hard", () => {

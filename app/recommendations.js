@@ -772,9 +772,11 @@ export function selectSummaryRecommendation({
   const hasWeaknessCandidates = hasWeaknessPoolUnanswered === null
     ? hasUnansweredQuestions
     : Boolean(hasWeaknessPoolUnanswered);
-  const hasEnoughWeaknessTargets = weaknessTargetCount === null
-    ? everWrongCount >= WEAKNESS_MIN_EVER_WRONG_COUNT
-    : Math.max(0, Math.floor(Number(weaknessTargetCount) || 0)) >= WEAKNESS_MIN_EVER_WRONG_COUNT;
+  const hasEnoughWeaknessTargets = everWrongCount >= WEAKNESS_MIN_EVER_WRONG_COUNT
+    && (
+      weaknessTargetCount === null
+      || Math.max(0, Math.floor(Number(weaknessTargetCount) || 0)) >= WEAKNESS_MIN_EVER_WRONG_COUNT
+    );
 
   const isAllowed = (key, cooldownType = null) => (
     !excluded.has(key)

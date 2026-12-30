@@ -14,7 +14,7 @@ const questions = JSON.parse(readFileSync(new URL("../data/questions/completed_q
 const similarData = JSON.parse(readFileSync(new URL("../data/questions/similar_questions_compact.json", import.meta.url)));
 const fieldIds = ["society_security", "digital", "network", "data_db", "algorithm", "design"];
 
-test("availability unlocks at five weakness target questions and preserves saved mode while loading", () => {
+test("availability unlocks when both ever-wrong and target questions are at least five", () => {
   let selected = "weakness";
   let saved = 0;
   let wrongIds = [];
@@ -38,7 +38,10 @@ test("availability unlocks at five weakness target questions and preserves saved
     isWeaknessUnlocked,
     () => { saved += 1; },
   );
-  // 0 ever-wrong: locks immediately and resets saved weakness mode
+  // < 5 ever-wrong: stays locked immediately even if targetWeights has >= 5 entries
+  wrongIds = ["a", "b", "c", "d"];
+  cachedSimilar = { a: { top5: [] } };
+  targetWeights = new Map([["a", 0.3], ["b", 0.2], ["c", 0.2], ["d", 0.1], ["e", 0.1]]);
   api.updateQuestionModeAvailability();
   assert.equal(weaknessInput.disabled, true);
   assert.equal(note.hidden, false);
@@ -46,16 +49,16 @@ test("availability unlocks at five weakness target questions and preserves saved
   assert.equal(saved, 1);
   assert.equal(label.textContent, "🔒 苦手重点");
 
-  // Has ever-wrong but similarData not loaded yet: disables UI without wiping saved weakness preference
+  // >= 5 ever-wrong but similarData not loaded yet: disables UI without wiping saved weakness preference
   selected = "weakness";
-  wrongIds = ["a"];
+  wrongIds = ["a", "b", "c", "d", "e"];
   cachedSimilar = null;
   api.updateQuestionModeAvailability();
   assert.equal(weaknessInput.disabled, true);
   assert.equal(api.getQuestionModeValue(), "weakness");
   assert.equal(saved, 1);
 
-  // similarData loaded with >= 5 target questions: unlocks even with fewer than 5 ever-wrong questions
+  // >= 5 ever-wrong AND >= 5 target questions: unlocks
   cachedSimilar = { a: { top5: [] } };
   targetWeights = new Map([["a", 0.3], ["b", 0.2], ["c", 0.2], ["d", 0.1], ["e", 0.1]]);
   api.updateQuestionModeAvailability();
