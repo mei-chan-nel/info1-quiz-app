@@ -176,8 +176,10 @@ test("route 2 checks quick_try (>=50 correct and >=70%), weakness_focus (>=5 dis
     storage,
   });
   assert.equal(quick.type, "quick_try");
-  assert.equal(quick.url, QUICK_TRY_URL);
-  assert.equal(quick.label, "実戦演習（クイックトライ）に挑戦する");
+  assert.equal(quick.sectionId, "q1");
+  assert.equal(quick.target, "quick_try_q1");
+  assert.equal(quick.url, "/mock-exams/?mode=quick&type=original&section=q1&order=section-random&autostart=1&return=%2Finfo1-quiz-app%2Fapp%2F");
+  assert.equal(quick.label, "オリジナル模試 第1問（小問集合）に挑戦する");
   assert.equal(quick.transitionMode, "same_tab");
 
   const notEnoughCorrect = selectSummaryRecommendation({
@@ -1033,5 +1035,51 @@ test("startRecommendedSavedSession, startRecommendedCalcSession, and startRecomm
     assert.equal(state.sessionStarting, false);
     assert.equal(button.disabled, false);
   }
+});
+
+test("quick_try recommendation selects original mock section from session questions and falls back to unanswered sections", () => {
+  const summary = { attempts: 100, correct: 80, rate: 80 };
+  const pool = {
+    "original:q1": ["001-q1-01"],
+    "original:q2a": ["001-q2a-01"],
+    "original:q2b": ["001-q2b-01"],
+    "original:q3": ["001-q3-01"],
+    "original:q4": ["001-q4-01"],
+  };
+  const pick = (sessionQuestions, historyItems = {}) => selectSummaryRecommendation({
+    wrongQuestions: [],
+    learningSummary: summary,
+    sessionQuestions,
+    quickTryItemIdsByKey: pool,
+    storage: createMemoryStorage({
+      [QUICK_TRY_HISTORY_KEY]: JSON.stringify({ schemaVersion: 1, items: historyItems }),
+    }),
+  });
+
+  const prog = pick([{ id: "1", field_ids: ["algorithm"], tags: ["配列"] }]);
+  assert.equal(prog.sectionId, "q3");
+  assert.equal(prog.label, "オリジナル模試 第3問（プログラミング）に挑戦する");
+
+  const stats = pick([{ id: "2", field_ids: ["data_db"], tags: ["散布図", "相関関係"] }]);
+  assert.equal(stats.sectionId, "q4");
+  assert.equal(stats.label, "オリジナル模試 第4問（データの分析）に挑戦する");
+
+  const db = pick([{ id: "3", field_ids: ["data_db"], tags: ["データベース", "主キー"] }]);
+  assert.equal(db.sectionId, "q2a");
+  assert.equal(db.label, "オリジナル模試 第2問A（情報システム・設計）に挑戦する");
+
+  const sim = pick([{ id: "4", field_ids: ["design"], tags: ["シミュレーション"] }]);
+  assert.equal(sim.sectionId, "q2b");
+  assert.equal(sim.label, "オリジナル模試 第2問B（モデル化・シミュレーション）に挑戦する");
+
+  const design = pick([{ id: "5", field_ids: ["design"], tags: ["アクセシビリティ"] }]);
+  assert.equal(design.sectionId, "q2a");
+
+  // When matched section (q3) is already fully answered, fall back to another unanswered original section.
+  const fallback = pick(
+    [{ id: "6", field_ids: ["algorithm"], tags: ["配列"] }],
+    { "001-q3-01": { attempts: 1, correct: 1, lastCorrect: true } },
+  );
+  assert.equal(fallback.sectionId, "q1");
 });
 

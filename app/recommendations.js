@@ -18,7 +18,76 @@ export const SAVED_REVIEW_MIN_COUNT = 5;
 export const SPECIAL_CHALLENGE_GROUP = "route2_challenge";
 
 export const QUICK_TRY_URL = "/mock-exams/#quick-try";
+export const QUICK_TRY_RETURN_URL = "/info1-quiz-app/app/";
+export const QUICK_TRY_SECTION_ORDER = Object.freeze(["q1", "q2a", "q2b", "q3", "q4"]);
+export const QUICK_TRY_SECTIONS = Object.freeze({
+  q1: Object.freeze({ id: "q1", label: "第1問", theme: "小問集合" }),
+  q2a: Object.freeze({ id: "q2a", label: "第2問A", theme: "情報システム・設計" }),
+  q2b: Object.freeze({ id: "q2b", label: "第2問B", theme: "モデル化・シミュレーション" }),
+  q3: Object.freeze({ id: "q3", label: "第3問", theme: "プログラミング" }),
+  q4: Object.freeze({ id: "q4", label: "第4問", theme: "データの分析" }),
+});
 export const PROGRAMMING_COURSE_URL = "/archive/programming-shortest-course.html";
+
+const QUICK_TRY_DB_TAGS = new Set([
+  "データベース",
+  "主キー",
+  "外部キー",
+  "正規化",
+  "選択・射影・結合",
+  "テーブル",
+  "SQL",
+  "POSシステム",
+  "リレーショナルデータベース",
+  "データモデリング",
+]);
+const QUICK_TRY_STATS_TAGS = new Set([
+  "データサイエンス",
+  "尺度",
+  "相関関係",
+  "外れ値・欠損値",
+  "標本調査",
+  "機械学習",
+  "ビッグデータ",
+  "グラフ",
+  "一次情報",
+  "二次情報",
+  "相関係数",
+  "オープンデータ",
+  "可視化",
+  "回帰分析",
+  "全数調査",
+  "AI",
+  "散布図",
+  "テキストマイニング",
+  "箱ひげ図",
+  "ヒストグラム",
+  "クロス集計",
+  "回帰直線",
+  "時系列",
+]);
+const QUICK_TRY_SIMULATION_TAGS = new Set([
+  "シミュレーション",
+  "モデル化",
+  "確率モデル",
+  "セルオートマトン",
+  "待ち行列",
+  "乱数",
+  "IoT",
+]);
+
+export function buildQuickTrySectionUrl(sectionId, returnUrl = QUICK_TRY_RETURN_URL) {
+  const safeSection = QUICK_TRY_SECTIONS[sectionId] ? sectionId : "q3";
+  const params = new URLSearchParams({
+    mode: "quick",
+    type: "original",
+    section: safeSection,
+    order: "section-random",
+    autostart: "1",
+  });
+  if (returnUrl) params.set("return", returnUrl);
+  return `/mock-exams/?${params.toString()}`;
+}
 
 // Exact mirror of termLabs in mei-chan-nel.github.io/assets/reading-links.js
 export const TERM_SLUG_TO_LAB = Object.freeze({
@@ -210,6 +279,9 @@ export function recordRecommendationImpression(storage = defaultStorage(), recSt
   base.turn = nextTurn;
   if (candidate.cooldownKey) {
     base.urlShown[candidate.cooldownKey] = nextTurn;
+  }
+  if (candidate.type === "quick_try" && candidate.url && candidate.url !== candidate.cooldownKey) {
+    base.urlShown[candidate.url] = nextTurn;
   }
   if (candidate.cooldownType) {
     base.typeShown[candidate.cooldownType] = nextTurn;
@@ -543,17 +615,108 @@ function toCalcChallengeRecommendation() {
   };
 }
 
-function toQuickTryRecommendation() {
+export function rankQuickTrySectionsForSession(sessionQuestions = []) {
+  const scores = new Map(QUICK_TRY_SECTION_ORDER.map((id) => [id, 0]));
+  for (const question of Array.isArray(sessionQuestions) ? sessionQuestions : []) {
+    const fields = new Set(Array.isArray(question?.field_ids) ? question.field_ids : []);
+    const tags = Array.isArray(question?.tags)
+      ? question.tags.map((t) => String(t || "").trim()).filter(Boolean)
+      : [];
+    const hasDbTag = tags.some((t) => QUICK_TRY_DB_TAGS.has(t));
+    const hasStatsTag = tags.some((t) => QUICK_TRY_STATS_TAGS.has(t));
+    const hasSimTag = tags.some((t) => QUICK_TRY_SIMULATION_TAGS.has(t));
+
+    if (fields.has("algorithm")) scores.set("q3", scores.get("q3") + 1);
+    if (fields.has("data_db")) {
+      if (hasDbTag) scores.set("q2a", scores.get("q2a") + 1);
+      if (hasStatsTag || !hasDbTag) scores.set("q4", scores.get("q4") + 1);
+    }
+    if (fields.has("design")) {
+      if (hasSimTag) scores.set("q2b", scores.get("q2b") + 1);
+      else scores.set("q2a", scores.get("q2a") + 1);
+    } else if (hasSimTag) {
+      scores.set("q2b", scores.get("q2b") + 1);
+    }
+  }
+  return QUICK_TRY_SECTION_ORDER
+    .filter((id) => scores.get(id) > 0)
+    .sort((a, b) => scores.get(b) - scores.get(a));
+}
+
+function getOriginalSectionUnansweredMap(storage, quickTryItemIdsByKey) {
+  if (!quickTryItemIdsByKey || typeof quickTryItemIdsByKey !== "object") return null;
+  const qtState = readJsonWithBackup(storage, QUICK_TRY_HISTORY_KEY);
+  const items = qtState?.items && typeof qtState.items === "object" ? qtState.items : {};
+  const result = new Map();
+  let hasAnyPool = false;
+  for (const sid of QUICK_TRY_SECTION_ORDER) {
+    const ids = quickTryItemIdsByKey[`original:${sid}`];
+    if (!Array.isArray(ids) || !ids.length) {
+      result.set(sid, false);
+      continue;
+    }
+    hasAnyPool = true;
+    result.set(sid, ids.some((id) => Number(items[id]?.attempts || 0) === 0));
+  }
+  return hasAnyPool ? result : null;
+}
+
+function toQuickTryRecommendation(sectionId = "q3") {
+  const section = QUICK_TRY_SECTIONS[sectionId] || QUICK_TRY_SECTIONS.q3;
+  const url = buildQuickTrySectionUrl(section.id);
   return {
     type: "quick_try",
     route: "route2",
     transitionMode: "same_tab",
     cooldownKey: QUICK_TRY_URL,
     cooldownType: "quick_try",
-    target: "quick_try",
-    url: QUICK_TRY_URL,
-    label: "実戦演習（クイックトライ）に挑戦する",
+    target: `quick_try_${section.id}`,
+    sectionId: section.id,
+    url,
+    label: `オリジナル模試 ${section.label}（${section.theme}）に挑戦する`,
   };
+}
+
+function selectQuickTryRecommendation({
+  sessionQuestions = [],
+  storage = defaultStorage(),
+  quickTryItemIdsByKey = null,
+  currentState,
+  nextTurn,
+  excluded,
+} = {}) {
+  if (
+    excluded.has(QUICK_TRY_URL)
+    || isUrlCoolingDown(currentState, QUICK_TRY_URL, nextTurn)
+    || isTypeCoolingDown(currentState, "quick_try", nextTurn)
+  ) {
+    return null;
+  }
+  const isSectionAllowed = (sid) => {
+    const url = buildQuickTrySectionUrl(sid);
+    return !excluded.has(url) && !isUrlCoolingDown(currentState, url, nextTurn);
+  };
+  const sortByLeastShown = (list) => [...list].sort((a, b) => {
+    const aShown = currentState.urlShown?.[buildQuickTrySectionUrl(a)] ?? -1;
+    const bShown = currentState.urlShown?.[buildQuickTrySectionUrl(b)] ?? -1;
+    return aShown - bShown || QUICK_TRY_SECTION_ORDER.indexOf(a) - QUICK_TRY_SECTION_ORDER.indexOf(b);
+  });
+
+  const matched = rankQuickTrySectionsForSession(sessionQuestions).filter(isSectionAllowed);
+  const allAllowed = QUICK_TRY_SECTION_ORDER.filter(isSectionAllowed);
+  const fallbackPool = allAllowed.length ? allAllowed : [...QUICK_TRY_SECTION_ORDER];
+
+  const unansweredMap = getOriginalSectionUnansweredMap(storage, quickTryItemIdsByKey);
+  if (unansweredMap) {
+    const matchedUnanswered = matched.filter((sid) => unansweredMap.get(sid));
+    if (matchedUnanswered.length > 0) return toQuickTryRecommendation(matchedUnanswered[0]);
+
+    const anyUnanswered = sortByLeastShown(fallbackPool.filter((sid) => unansweredMap.get(sid)));
+    if (anyUnanswered.length > 0) return toQuickTryRecommendation(anyUnanswered[0]);
+  }
+
+  if (matched.length > 0) return toQuickTryRecommendation(matched[0]);
+  return toQuickTryRecommendation(sortByLeastShown(fallbackPool)[0]);
 }
 
 function toProgrammingRecommendation() {
@@ -571,6 +734,7 @@ function toProgrammingRecommendation() {
 
 export function selectSummaryRecommendation({
   wrongQuestions = [],
+  sessionQuestions = [],
   termGuides = {},
   learningSummary = null,
   wrongQuestionIds = [],
@@ -579,6 +743,7 @@ export function selectSummaryRecommendation({
   unansweredHardCount = 0,
   unansweredCalcCount = 0,
   currentCalcMode = "all",
+  quickTryItemIdsByKey = null,
   storage = defaultStorage(),
   excludeKeys = new Set(),
   recState = null,
@@ -633,8 +798,16 @@ export function selectSummaryRecommendation({
 
   const totalCorrect = Number(learningSummary?.correct || 0);
   const totalRate = Number(learningSummary?.rate || 0);
-  if (totalCorrect >= 50 && totalRate >= 70 && isAllowed(QUICK_TRY_URL, "quick_try")) {
-    return toQuickTryRecommendation();
+  if (totalCorrect >= 50 && totalRate >= 70) {
+    const quickTryCandidate = selectQuickTryRecommendation({
+      sessionQuestions,
+      storage,
+      quickTryItemIdsByKey,
+      currentState,
+      nextTurn,
+      excluded,
+    });
+    if (quickTryCandidate) return quickTryCandidate;
   }
   if (
     everWrongCount >= WEAKNESS_MIN_EVER_WRONG_COUNT

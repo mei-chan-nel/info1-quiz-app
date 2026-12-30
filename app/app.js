@@ -2951,6 +2951,7 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
     : 0;
   const nextCandidate = selectSummaryRecommendation({
     wrongQuestions,
+    sessionQuestions: state.sessionQuestions,
     termGuides: state.termGuides || {},
     learningSummary,
     wrongQuestionIds: learningSummary.wrongQuestionIds,
@@ -2959,9 +2960,18 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
     unansweredHardCount,
     unansweredCalcCount,
     currentCalcMode: getCalcModeValue(),
+    quickTryItemIdsByKey: quickTryItemIdsByKeyCache,
     excludeKeys: state.summaryRecommendationExcludedKeys,
     recState,
   });
+
+  if (
+    !quickTryItemIdsByKeyCache
+    && learningSummary.correct >= 50
+    && learningSummary.rate >= 70
+  ) {
+    void loadQuickTrySectionIndex();
+  }
 
   state.summaryRecommendation = nextCandidate;
   state.summaryRecommendationUsedTermGuides = hasTermGuides;
@@ -2985,9 +2995,34 @@ function renderSummaryRecommendation({ forceReselect = false } = {}) {
   }
 }
 
+let quickTryItemIdsByKeyCache = null;
+let quickTrySectionIndexPromise = null;
+function loadQuickTrySectionIndex() {
+  if (quickTryItemIdsByKeyCache) return Promise.resolve(quickTryItemIdsByKeyCache);
+  if (!quickTrySectionIndexPromise) {
+    quickTrySectionIndexPromise = fetch("/mock-exams/quick-try/index.json", {
+      mode: "same-origin",
+      priority: "low",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const map = data?.summary?.itemIdsByKey;
+        if (map && typeof map === "object") {
+          quickTryItemIdsByKeyCache = map;
+        }
+        return quickTryItemIdsByKeyCache;
+      })
+      .catch(() => {
+        quickTrySectionIndexPromise = null;
+        return null;
+      });
+  }
+  return quickTrySectionIndexPromise;
+}
+
 function loadSummaryReaderModule() {
   if (!summaryReaderModulePromise) {
-    summaryReaderModulePromise = import("../../assets/atlas-reader.js?v=2026122602").catch((error) => {
+    summaryReaderModulePromise = import("../../assets/atlas-reader.js?v=2026123004").catch((error) => {
       summaryReaderModulePromise = null;
       throw error;
     });
@@ -3033,6 +3068,18 @@ function prewarmSummaryRecommendation(candidate) {
     const path = new URL(candidate.url, window.location.origin).pathname;
     prefetchDocumentLink(path);
     if (candidate.type === "quick_try") {
+      if (candidate.sectionId) {
+        void import("../../assets/reader-lab.js?v=2026123004")
+          .then(({ warmMockQuickTry }) => warmMockQuickTry({
+            quickTry: {
+              examType: "original",
+              sectionIds: [candidate.sectionId],
+              order: "section-random",
+              answerStatus: "all",
+            },
+          }))
+          .catch(() => {});
+      }
       prefetchDocumentLink("/mock-exams/quick-try/index.json");
     }
   }
