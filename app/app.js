@@ -408,7 +408,8 @@ function init() {
     searchParams.get("challenge"),
     state.tagChallengeMode ? Number.POSITIVE_INFINITY : MAX_SHARED_QUESTIONS,
   );
-  if (state.challengeRequested) {
+  state.pendingSummaryReturn = !state.challengeRequested && requestedView !== "record" && hasPendingSummaryReturn();
+  if (state.challengeRequested || state.pendingSummaryReturn) {
     startView.hidden = true;
   } else if (requestedView === "record") {
     state.recordReturnView = "start";
@@ -422,6 +423,76 @@ function init() {
     showStart();
   }
   void loadQuestionData();
+}
+
+const SUMMARY_RETURN_STORAGE_KEY = "info1SummaryReturnSnapshot:v1";
+const SUMMARY_RETURN_MAX_AGE_MS = 60 * 60 * 1000;
+
+function readPendingSummaryReturnSnapshot({ consume = false } = {}) {
+  if (readerFrame) return null;
+  try {
+    const raw = sessionStorage.getItem(SUMMARY_RETURN_STORAGE_KEY);
+    if (!raw) return null;
+    if (consume) sessionStorage.removeItem(SUMMARY_RETURN_STORAGE_KEY);
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || !parsed.session) return null;
+    if (typeof parsed.ts === "number" && Date.now() - parsed.ts > SUMMARY_RETURN_MAX_AGE_MS) {
+      if (!consume) sessionStorage.removeItem(SUMMARY_RETURN_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function hasPendingSummaryReturn() {
+  return Boolean(readPendingSummaryReturnSnapshot({ consume: false }));
+}
+
+function saveSummaryReturnSnapshot() {
+  if (readerFrame || summaryView.hidden || !state.sessionQuestions.length) return false;
+  try {
+    sessionStorage.setItem(SUMMARY_RETURN_STORAGE_KEY, JSON.stringify({
+      session: captureSerializableSessionState(state),
+      excludedKeys: Array.from(state.summaryRecommendationExcludedKeys || [], String),
+      scrollY: Math.max(0, Math.round(window.scrollY || 0)),
+      ts: Date.now(),
+    }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function restoreSummaryFromPendingSnapshot() {
+  const snapshot = readPendingSummaryReturnSnapshot({ consume: true });
+  if (!snapshot || !restoreSessionSnapshot(snapshot.session)) return false;
+  state.summaryRecommendationSessionId = state.sessionId;
+  state.summaryRecommendationExcludedKeys = new Set(
+    Array.isArray(snapshot.excludedKeys) ? snapshot.excludedKeys.map(String).filter(Boolean) : [],
+  );
+  state.summaryRecommendationImpressionRecorded = false;
+  state.summaryRecommendation = null;
+  startView.hidden = true;
+  statusBar.hidden = true;
+  questionView.hidden = true;
+  recordView.hidden = true;
+  wrongView.hidden = true;
+  checkedView.hidden = true;
+  solvedView.hidden = true;
+  summaryView.hidden = false;
+  window.dispatchEvent(new Event("atlas:flush"));
+  setStatus.textContent = TEXT.result;
+  setSummaryActionsDisabled(false);
+  prepareTermGuides();
+  renderSummary();
+  renderSummaryRecommendation({ forceReselect: true });
+  const targetY = Number(snapshot.scrollY);
+  if (Number.isFinite(targetY) && targetY > 0) {
+    requestAnimationFrame(() => window.scrollTo({ top: targetY, behavior: "instant" }));
+  }
+  return true;
 }
 
 function prepareTermGuides() {
@@ -440,7 +511,7 @@ async function loadQuestionData() {
     state.questionDataStatus = "ready";
     lastQuestionDataRefreshAt = window.StudyAtlasQuestionData.checkedAt || Date.now();
     if (!readerFrame) {
-      if (!startView.hidden && !state.challengeRequested) {
+      if (!startView.hidden && !state.challengeRequested && !state.pendingSummaryReturn) {
         void loadQuestionAttemptCounts();
         void loadSimilarQuestions().catch(() => null);
       }
@@ -455,10 +526,20 @@ async function loadQuestionData() {
       }
       return;
     }
+    if (state.pendingSummaryReturn) {
+      state.pendingSummaryReturn = false;
+      if (restoreSummaryFromPendingSnapshot()) {
+        return;
+      }
+      showStart();
+      updateStartControls();
+      return;
+    }
     if (!recordView.hidden) renderLearningRecord();
   } catch (error) {
     state.questionDataStatus = "error";
     // Retain incoming challenge IDs and the return context for an in-place retry.
+    state.pendingSummaryReturn = false;
     startView.hidden = false;
     recordView.hidden = true;
     updateStartControls();
@@ -3358,6 +3439,9 @@ async function handleSummaryRecommendationClick(candidate, button) {
     return;
   }
   if (candidate.transitionMode === "same_tab") {
+    if (candidate.type === "quick_try") {
+      saveSummaryReturnSnapshot();
+    }
     detachSummaryReader();
     state.allowNavigation = true;
     window.location.assign(candidate.url);
