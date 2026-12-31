@@ -53,6 +53,7 @@ import {
   recordRecommendationImpression,
   selectSummaryRecommendation,
 } from "./recommendations.js?v=2026123010";
+import { createAppHistoryController } from "./app-history.js?v=2026123101";
 
 const startView = document.querySelector("#startView");
 const statusBar = document.querySelector("#statusBar");
@@ -170,6 +171,11 @@ const appRecordNavButton = document.querySelector("#appRecordNavButton");
 const appBrandLink = document.querySelector(".app-mini-nav__brand");
 const tagChallenge = window.Info1TagChallenge;
 const readerFrame = window.frameElement?.matches("iframe[data-reader-app-frame]") ? window.frameElement : null;
+const appHistory = createAppHistoryController({
+  windowObj: window,
+  enabled: !readerFrame,
+  onPopState: handleAppHistoryPopState,
+});
 let statsModule;
 const continueButton = document.querySelector("#readerContinueButton");
 
@@ -428,8 +434,10 @@ function init() {
     } catch {}
   }
   if (state.challengeRequested || state.pendingSummaryReturn) {
+    appHistory.init({ view: "base" });
     startView.hidden = true;
   } else if (requestedView === "record") {
+    appHistory.init({ view: "record", direct: true });
     state.recordReturnView = "start";
     trackAnalyticsEvent("learning_record_view", {
       entry_point: "direct",
@@ -438,6 +446,7 @@ function init() {
     void loadRecordIndex();
     return;
   } else {
+    appHistory.init({ view: "base" });
     showStart();
   }
   void loadQuestionData();
@@ -932,6 +941,20 @@ async function returnToTagSearchPage(context = state.tagChallengeContext || tagC
 
 async function openRecordAfterChallenge() {
   if (state.recordPracticeMode || state.recordReviewMode) {
+    const recordDepth = appHistory.findLastDepth((entry) => entry.view === "record");
+    if (recordDepth >= 0 && recordDepth < appHistory.getCurrentDepth()) {
+      appHistory.goToDepth(recordDepth, () => {
+        state.recordPracticeMode = false;
+        state.recordReviewMode = false;
+        statusBar.hidden = true;
+        questionView.hidden = true;
+        trackAnalyticsEvent("learning_record_view", {
+          entry_point: "menu",
+        });
+        showLearningRecord();
+      });
+      return;
+    }
     state.recordPracticeMode = false;
     state.recordReviewMode = false;
     statusBar.hidden = true;
@@ -1179,21 +1202,21 @@ function bindStartControls() {
     }
     openLearningRecord("summary", "summary");
   });
-  recordBackButton.addEventListener("click", returnFromLearningRecord);
-  recordBottomBackButton.addEventListener("click", returnFromLearningRecord);
+  recordBackButton.addEventListener("click", requestReturnFromLearningRecord);
+  recordBottomBackButton.addEventListener("click", requestReturnFromLearningRecord);
   wrongQuestionsButton.addEventListener("click", () => openReviewList("wrong"));
-  wrongBackButton.addEventListener("click", showLearningRecord);
-  wrongBottomBackButton.addEventListener("click", showLearningRecord);
+  wrongBackButton.addEventListener("click", requestReturnToLearningRecord);
+  wrongBottomBackButton.addEventListener("click", requestReturnToLearningRecord);
   wrongPrevButton.addEventListener("click", () => changeRecordListPage("wrong", -1));
   wrongNextButton.addEventListener("click", () => changeRecordListPage("wrong", 1));
   checkedQuestionsButton.addEventListener("click", () => openReviewList("saved"));
-  checkedBackButton.addEventListener("click", showLearningRecord);
-  checkedBottomBackButton.addEventListener("click", showLearningRecord);
+  checkedBackButton.addEventListener("click", requestReturnToLearningRecord);
+  checkedBottomBackButton.addEventListener("click", requestReturnToLearningRecord);
   checkedPrevButton.addEventListener("click", () => changeRecordListPage("checked", -1));
   checkedNextButton.addEventListener("click", () => changeRecordListPage("checked", 1));
   solvedQuestionsButton.addEventListener("click", () => openReviewList("solved"));
-  solvedBackButton.addEventListener("click", showLearningRecord);
-  solvedBottomBackButton.addEventListener("click", showLearningRecord);
+  solvedBackButton.addEventListener("click", requestReturnToLearningRecord);
+  solvedBottomBackButton.addEventListener("click", requestReturnToLearningRecord);
   solvedPrevButton.addEventListener("click", () => changeSolvedPage(-1));
   solvedNextButton.addEventListener("click", () => changeSolvedPage(1));
   clearRecordButton.addEventListener("click", openClearRecordDialog);
@@ -1236,7 +1259,7 @@ function bindStartControls() {
       if (isTagChallengeSession()) {
         void returnToTagSearchPage();
       } else if (isSimilarChallengeSession()) {
-        void returnToSimilarSource();
+        requestReturnToSimilarSource({ fromSummary: false });
       } else {
         void interruptSession();
       }
@@ -1287,11 +1310,11 @@ syncEarlyNextButton();
 
 nextButton.addEventListener("click", async () => {
   if (state.recordReviewMode) {
-    finishRecordReview();
+    requestReturnToRecordQuestionList("review");
     return;
   }
   if (state.recordPracticeMode) {
-    finishRecordPractice();
+    requestReturnToRecordQuestionList("practice");
     return;
   }
   if (state.currentIndex >= state.sessionQuestions.length - 1) {
@@ -1324,7 +1347,13 @@ retryButton.addEventListener("click", async () => {
     return;
   }
   if (state.sessionMode === "similar") {
-    await returnToSimilarSource({ fromSummary: true });
+    if (appHistory.getCurrentDepth() > 0 && appHistory.getCurrentEntry().view === "similar") {
+      appHistory.backOrFallback(() => {
+        void returnToSimilarSource({ fromSummary: true });
+      });
+    } else {
+      await returnToSimilarSource({ fromSummary: true });
+    }
     return;
   }
   if (state.sessionMode === "tag-search") {
@@ -1366,6 +1395,14 @@ finishButton.addEventListener("click", async () => {
     resetChallengeUrl();
   }
   if (isSimilarSession) {
+    if (appHistory.getCurrentDepth() > 0) {
+      appHistory.goToDepth(0, () => {
+        clearSimilarChallengeState();
+        resetChallengeUrl();
+        showStart();
+      });
+      return;
+    }
     clearSimilarChallengeState();
     resetChallengeUrl();
   }
@@ -2698,12 +2735,12 @@ async function handleSimilarChallengeButtonClick(button, {
     if (selectedQuestions.length !== selectedQuestionIds.length) {
       throw new Error("選定した類題を問題データから取得できませんでした。");
     }
-    updateSimilarChallengeUrl(selectedQuestionIds);
     resetCumulativeResults();
     started = beginSession(selectedQuestions, { sessionMode: SIMILAR_SESSION_MODE });
     if (!started) {
       throw new Error("類題出題を開始できませんでした。");
     }
+    updateSimilarChallengeUrl(selectedQuestionIds, { push: true });
   } catch (error) {
     console.error("類題出題を開始できませんでした。", error);
     clearSimilarChallengeState();
@@ -2743,12 +2780,17 @@ function showSimilarMessage(message) {
   window.alert(message);
 }
 
-function updateSimilarChallengeUrl(questionIds) {
+function updateSimilarChallengeUrl(questionIds, { push = false } = {}) {
   const url = new URL(window.location.href);
   url.searchParams.delete("view");
   url.searchParams.set("challenge", questionIds.join(","));
   url.searchParams.set("source", SIMILAR_SESSION_MODE);
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+  if (push) {
+    appHistory.push({ view: "similar" }, { url: nextUrl });
+    return;
+  }
+  window.history.replaceState(window.history.state, "", nextUrl);
 }
 
 function captureSimilarSourceViewState(sourceType) {
@@ -3002,6 +3044,7 @@ function restoreRecordDetailFromSimilar(returnContext) {
   state.recordListSnapshot = null;
   startRecordListQuestion(returnContext.sourceQuestionId, returnView, mode, {
     preferredChoiceOrder: detail.choiceIds,
+    recordHistory: false,
   });
   state.recordListScrollTop = Math.max(0, Number(viewState.recordListScrollTop) || 0);
 
@@ -3061,14 +3104,21 @@ async function leaveSimilarChallengeForRecord() {
   const responseSubmission = createResponseSubmission();
   void submitResponseSubmission(responseSubmission);
   void commitOutOfScopeReports();
-  clearSimilarChallengeState();
-  resetChallengeUrl();
-  state.sessionMode = "standard";
-  state.recordPracticeMode = false;
-  state.recordReviewMode = false;
-  statusBar.hidden = true;
-  questionView.hidden = true;
-  openLearningRecord("start", "menu");
+  const finishLeave = () => {
+    clearSimilarChallengeState();
+    resetChallengeUrl();
+    state.sessionMode = "standard";
+    state.recordPracticeMode = false;
+    state.recordReviewMode = false;
+    statusBar.hidden = true;
+    questionView.hidden = true;
+    openLearningRecord("start", "menu");
+  };
+  if (appHistory.getCurrentDepth() > 0) {
+    appHistory.goToDepth(0, finishLeave);
+    return;
+  }
+  finishLeave();
 }
 
 function clearSimilarChallengeState() {
@@ -3669,7 +3719,20 @@ function openLearningRecord(returnView, entryPoint) {
   trackAnalyticsEvent("learning_record_view", {
     entry_point: entryPoint,
   });
+  const currentNav = appHistory.getCurrentEntry();
+  if (currentNav.view === "record") {
+    showLearningRecord();
+    return;
+  }
+  const existingRecordDepth = appHistory.findLastDepth((entry) => entry.view === "record");
+  if (existingRecordDepth >= 0 && existingRecordDepth < appHistory.getCurrentDepth()) {
+    appHistory.goToDepth(existingRecordDepth, () => {
+      showLearningRecord();
+    });
+    return;
+  }
   state.recordReturnView = returnView;
+  appHistory.push({ view: "record" });
   showLearningRecord();
 }
 
@@ -3752,9 +3815,14 @@ function returnFromLearningRecord() {
     return;
   }
   const currentUrl = new URL(window.location.href);
+  let nextUrl = null;
   if (currentUrl.searchParams.get("view") === "record") {
     currentUrl.searchParams.delete("view");
-    window.history.replaceState(null, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+    nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+    window.history.replaceState(window.history.state ?? null, "", nextUrl);
+  }
+  if (appHistory.getCurrentDepth() === 0 && appHistory.getCurrentEntry().view === "record") {
+    appHistory.replace({ view: "base" }, { url: nextUrl });
   }
   showStart();
 }
@@ -3805,6 +3873,8 @@ async function openReviewList(listType) {
   trackAnalyticsEvent("review_list_view", {
     list_type: listType,
   });
+  const listView = listType === "wrong" ? "wrong" : listType === "saved" ? "checked" : "solved";
+  appHistory.push({ view: listView });
   if (listType === "wrong") {
     showWrongQuestions();
   } else if (listType === "saved") {
@@ -3861,7 +3931,7 @@ function resetChallengeUrl() {
   if (!currentUrl.searchParams.has("challenge")) {
     return;
   }
-  window.history.replaceState(null, "", `${currentUrl.pathname}${currentUrl.hash}`);
+  window.history.replaceState(window.history.state ?? null, "", `${currentUrl.pathname}${currentUrl.hash}`);
 }
 
 function buildXShareUrl(total, correct, rate) {
@@ -4069,7 +4139,7 @@ function startRecordListQuestion(
   questionId,
   returnView,
   mode,
-  { preferredChoiceOrder = null } = {},
+  { preferredChoiceOrder = null, recordHistory = true } = {},
 ) {
   const question = state.allQuestions.find((item) => String(item.id) === String(questionId));
   if (!question) {
@@ -4088,6 +4158,15 @@ function startRecordListQuestion(
     choiceOrdersByQuestionId.set(String(question.id), preferredChoiceOrder);
   }
   const sessionId = initializeSessionQuestions([question], { choiceOrdersByQuestionId });
+
+  if (recordHistory) {
+    appHistory.push({
+      view: "record-question",
+      listView: returnView,
+      questionId: String(question.id),
+      mode,
+    });
+  }
 
   startView.hidden = true;
   summaryView.hidden = true;
@@ -4204,7 +4283,7 @@ function openInterruptDialog() {
   state.pendingNavigation = null;
   resetInterruptDialog();
   if (!pending && isTagChallengeSession()) void returnToTagSearchPage();
-  else if (!pending && isSimilarChallengeSession()) void returnToSimilarSource();
+  else if (!pending && isSimilarChallengeSession()) requestReturnToSimilarSource({ fromSummary: false });
   else if (!pending) void interruptSession();
   else if (pending.type === "record" && isSimilarChallengeSession()) void leaveSimilarChallengeForRecord();
   else if (pending.type === "record") void openRecordAfterChallenge();
@@ -4620,3 +4699,220 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
 }
+
+function requestReturnFromLearningRecord() {
+  if (appHistory.getCurrentDepth() > 0 && appHistory.getCurrentEntry().view === "record") {
+    appHistory.backOrFallback(returnFromLearningRecord);
+    return;
+  }
+  returnFromLearningRecord();
+}
+
+function requestReturnToLearningRecord() {
+  const currentView = appHistory.getCurrentEntry().view;
+  if (appHistory.getCurrentDepth() > 0 && (currentView === "wrong" || currentView === "checked" || currentView === "solved")) {
+    appHistory.backOrFallback(showLearningRecord);
+    return;
+  }
+  showLearningRecord();
+}
+
+function requestReturnToRecordQuestionList(mode) {
+  const finish = mode === "practice" ? finishRecordPractice : finishRecordReview;
+  if (appHistory.getCurrentDepth() > 0 && appHistory.getCurrentEntry().view === "record-question") {
+    appHistory.backOrFallback(finish);
+    return;
+  }
+  finish();
+}
+
+function requestReturnToSimilarSource({ fromSummary = false } = {}) {
+  if (appHistory.getCurrentDepth() > 0 && appHistory.getCurrentEntry().view === "similar") {
+    appHistory.backOrFallback(() => {
+      void returnToSimilarSource({ fromSummary });
+    });
+    return;
+  }
+  void returnToSimilarSource({ fromSummary });
+}
+
+function closeTransientOverlaysForHistory() {
+  closeAppMenu();
+  state.pendingNavigation = null;
+  resetInterruptDialog();
+  for (const dialog of [clearRecordDialog, interruptDialog, similarMessageDialog]) {
+    if (dialog?.open) {
+      dialog.close();
+    }
+  }
+  const issueDialog = document.querySelector(".issue-report-dialog");
+  if (issueDialog?.open) {
+    if (typeof issueDialog.close === "function") {
+      issueDialog.close();
+    } else {
+      issueDialog.removeAttribute("open");
+    }
+  }
+}
+
+async function restoreReviewListFromHistory(listView) {
+  if (state.questionDataStatus === "index") {
+    setReviewBusy(true);
+    try {
+      await loadQuestionData();
+    } finally {
+      setReviewBusy(false);
+    }
+    if (state.questionDataStatus !== "ready" || appHistory.getCurrentEntry().view !== listView) {
+      return;
+    }
+  }
+  if (state.questionDataStatus !== "ready") {
+    showLearningRecord();
+    return;
+  }
+  if (listView === "wrong") {
+    showWrongQuestions({ resetPage: false });
+  } else if (listView === "checked") {
+    showCheckedQuestions({ resetPage: false });
+  } else {
+    showSolvedQuestions({ resetPage: false });
+  }
+}
+
+function handleAppHistoryPopState({ direction, fromEntry, toEntry }) {
+  closeTransientOverlaysForHistory();
+
+  if (direction === "back") {
+    const isSimilarActiveScreen = isSimilarChallengeSession()
+      && recordView.hidden
+      && wrongView.hidden
+      && checkedView.hidden
+      && solvedView.hidden
+      && !state.recordPracticeMode
+      && !state.recordReviewMode;
+
+    if (fromEntry?.view === "similar" || isSimilarActiveScreen) {
+      const fromSummary = !summaryView.hidden;
+      if (toEntry?.view === "base" && state.similarReturnContext?.viewState?.view === "record-detail") {
+        clearSimilarChallengeState();
+        resetChallengeUrl();
+        returnFromLearningRecord();
+        return;
+      }
+      void returnToSimilarSource({ fromSummary });
+      return;
+    }
+
+    if (state.recordReviewMode || state.recordPracticeMode || fromEntry?.view === "record-question") {
+      if (state.recordPracticeMode) {
+        const submission = createResponseSubmission();
+        if (submission) {
+          void submitResponseSubmission(submission);
+        }
+        state.recordPracticeMode = false;
+      }
+      if (state.recordReviewMode) {
+        state.recordReviewMode = false;
+      }
+      if (toEntry?.view === "base" || toEntry?.view === "similar") {
+        if (toEntry?.view === "base" && isSimilarChallengeSession()) {
+          statusBar.hidden = true;
+          questionView.hidden = true;
+          if (state.recordListSnapshot) {
+            restoreRecordListSnapshot();
+          }
+          void returnToSimilarSource({ fromSummary: true });
+          return;
+        }
+        returnFromLearningRecord();
+        return;
+      }
+      if (toEntry?.view === "record") {
+        showLearningRecord();
+        return;
+      }
+      returnToRecordQuestionList();
+      return;
+    }
+
+    if (
+      !wrongView.hidden
+      || !checkedView.hidden
+      || !solvedView.hidden
+      || fromEntry?.view === "wrong"
+      || fromEntry?.view === "checked"
+      || fromEntry?.view === "solved"
+    ) {
+      if (toEntry?.view === "base" || toEntry?.view === "similar") {
+        if (toEntry?.view === "base" && isSimilarChallengeSession()) {
+          wrongView.hidden = true;
+          checkedView.hidden = true;
+          solvedView.hidden = true;
+          if (state.recordListSnapshot) {
+            restoreRecordListSnapshot();
+          }
+          void returnToSimilarSource({ fromSummary: true });
+          return;
+        }
+        returnFromLearningRecord();
+        return;
+      }
+      showLearningRecord();
+      return;
+    }
+
+    if (!recordView.hidden || fromEntry?.view === "record") {
+      if (toEntry?.view === "base" && isSimilarChallengeSession()) {
+        recordView.hidden = true;
+        wrongView.hidden = true;
+        checkedView.hidden = true;
+        solvedView.hidden = true;
+        if (state.recordListSnapshot) {
+          restoreRecordListSnapshot();
+        }
+        void returnToSimilarSource({ fromSummary: true });
+        return;
+      }
+      returnFromLearningRecord();
+      return;
+    }
+    return;
+  }
+
+  if (direction === "forward") {
+    if (isChallengeActive() && !state.recordPracticeMode && !state.recordReviewMode) {
+      appHistory.backOrFallback(() => {});
+      return;
+    }
+    if (toEntry?.view === "record") {
+      if (recordView.hidden) {
+        if (!summaryView.hidden) {
+          state.recordReturnView = "summary";
+        } else if (!startView.hidden) {
+          state.recordReturnView = "start";
+        }
+        showLearningRecord();
+      }
+      return;
+    }
+    if (toEntry?.view === "wrong" || toEntry?.view === "checked" || toEntry?.view === "solved") {
+      void restoreReviewListFromHistory(toEntry.view);
+      return;
+    }
+    if (toEntry?.view === "record-question" && toEntry.questionId && toEntry.listView && toEntry.mode) {
+      if (state.questionDataStatus === "ready") {
+        startRecordListQuestion(toEntry.questionId, toEntry.listView, toEntry.mode, {
+          recordHistory: false,
+        });
+      } else {
+        appHistory.backOrFallback(showLearningRecord);
+      }
+      return;
+    }
+    if (toEntry?.view === "similar") {
+      appHistory.backOrFallback(() => {});
+    }
+  }
+}
+
