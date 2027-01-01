@@ -18,6 +18,7 @@
   const pendingAnswers = [];
   const pendingChecks = new Map();
   const pendingDays = new Set();
+  const pendingLastChoices = new Map();
   let lastRaw;
   let lastChoicesRaw;
   let revision = 0;
@@ -40,6 +41,9 @@
       const raw = localStorage.getItem(LAST_CHOICE_STORAGE_KEY);
       if (raw !== lastChoicesRaw) {
         lastChoices = loadLastChoices(raw);
+        for (const [id, entry] of pendingLastChoices) {
+          lastChoices[id] = entry;
+        }
       }
     } catch { /* Keep using the in-memory choice map when storage is unavailable. */ }
   }
@@ -150,30 +154,39 @@
   }
 
   function retrySave() {
-    if (!pendingAnswers.length && !pendingChecks.size) return true;
+    if (!pendingAnswers.length && !pendingChecks.size && !pendingLastChoices.size) return true;
     refresh();
-    const next = pendingChecks.size ? { ...data, q: { ...data.q } } : data;
-    for (const [id, checked] of pendingChecks) {
-      const record = normalizeRecord(data.q[id]);
-      record[5] = checked ? 1 : 0;
-      if (record[0] || checked) next.q[id] = record;
-      else delete next.q[id];
+    let mainSaved = true;
+    if (pendingAnswers.length || pendingChecks.size) {
+      const next = pendingChecks.size ? { ...data, q: { ...data.q } } : data;
+      for (const [id, checked] of pendingChecks) {
+        const record = normalizeRecord(data.q[id]);
+        record[5] = checked ? 1 : 0;
+        if (record[0] || checked) next.q[id] = record;
+        else delete next.q[id];
+      }
+      if (!persist(next)) {
+        mainSaved = false;
+      } else {
+        data = next;
+        for (const id of new Set(pendingAnswers.map(a => a.id))) {
+          window.StudyAtlasChanges?.mark("learning", id);
+        }
+        for (const day of pendingDays) {
+          window.StudyAtlasChanges?.mark("days", day);
+        }
+        for (const [id, checked] of pendingChecks) {
+          window.StudyAtlasChanges?.mark("saved", id, checked ? "put" : "delete");
+        }
+        pendingAnswers.length = 0;
+        pendingChecks.clear();
+        pendingDays.clear();
+      }
     }
-    if (!persist(next)) return false;
-    data = next;
-    for (const id of new Set(pendingAnswers.map(a => a.id))) {
-      window.StudyAtlasChanges?.mark("learning", id);
+    if (mainSaved && pendingLastChoices.size) {
+      flushLastChoices();
     }
-    for (const day of pendingDays) {
-      window.StudyAtlasChanges?.mark("days", day);
-    }
-    for (const [id, checked] of pendingChecks) {
-      window.StudyAtlasChanges?.mark("saved", id, checked ? "put" : "delete");
-    }
-    pendingAnswers.length = 0;
-    pendingChecks.clear();
-    pendingDays.clear();
-    return true;
+    return mainSaved;
   }
 
   function getQuestion(questionId) {
@@ -292,7 +305,8 @@
       pendingAnswers.length = 0;
       pendingChecks.clear();
       pendingDays.clear();
-      for (const g of ["learning", "days", "saved"]) window.StudyAtlasChanges?.mark(g, "*", "clear");
+      pendingLastChoices.clear();
+      for (const g of ["learning", "days", "saved", "choices"]) window.StudyAtlasChanges?.mark(g, "*", "clear");
       return true;
     } catch (error) {
       if (!lastRaw) {
@@ -304,10 +318,26 @@
         pendingAnswers.length = 0;
         pendingChecks.clear();
         pendingDays.clear();
+        pendingLastChoices.clear();
       }
       console.error("学習記録を削除できませんでした。", error);
       return false;
     }
+  }
+
+  function normalizeLastChoiceEntry(entry, fallbackTime = 0) {
+    if (Array.isArray(entry)) {
+      const choice = typeof entry[0] === "string" ? entry[0].trim() : "";
+      if (!choice) return null;
+      const rawTime = Number(entry[1]);
+      const time = Number.isFinite(rawTime) ? Math.max(0, rawTime) : fallbackTime;
+      return [choice, time];
+    }
+    if (typeof entry === "string") {
+      const choice = entry.trim();
+      return choice ? [choice, fallbackTime] : null;
+    }
+    return null;
   }
 
   function loadLastChoices(raw) {
@@ -316,11 +346,12 @@
       lastChoicesRaw = raw === undefined ? localStorage.getItem(LAST_CHOICE_STORAGE_KEY) : raw;
       const parsed = JSON.parse(lastChoicesRaw || "null");
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        for (const [questionId, choiceId] of Object.entries(parsed)) {
+        for (const [questionId, rawEntry] of Object.entries(parsed)) {
           const id = String(questionId || "").trim();
-          const choice = typeof choiceId === "string" ? choiceId.trim() : "";
-          if (id && choice) {
-            map[id] = choice;
+          const fallbackTime = Number(data?.q?.[id]?.[3]) || 0;
+          const normalized = normalizeLastChoiceEntry(rawEntry, fallbackTime);
+          if (id && normalized) {
+            map[id] = normalized;
           }
         }
       }
@@ -342,14 +373,28 @@
     }
   }
 
-  function setLastChoice(questionId, choiceId) {
+  function flushLastChoices() {
+    if (!pendingLastChoices.size) return true;
+    if (!persistLastChoices()) return false;
+    for (const id of pendingLastChoices.keys()) {
+      window.StudyAtlasChanges?.mark("choices", id);
+    }
+    pendingLastChoices.clear();
+    return true;
+  }
+
+  function setLastChoice(questionId, choiceId, answeredAt = Date.now()) {
     const id = String(questionId || "").trim();
     const choice = typeof choiceId === "string" ? choiceId.trim() : "";
     if (!id || !choice) {
       return null;
     }
-    lastChoices[id] = choice;
-    persistLastChoices();
+    const rawTime = Number(answeredAt);
+    const time = Number.isFinite(rawTime) ? Math.max(0, rawTime) : Date.now();
+    const entry = [choice, time];
+    lastChoices[id] = entry;
+    pendingLastChoices.set(id, entry);
+    flushLastChoices();
     return choice;
   }
 
@@ -358,7 +403,11 @@
     if (!id) {
       return null;
     }
-    return typeof lastChoices[id] === "string" && lastChoices[id] ? lastChoices[id] : null;
+    const entry = lastChoices[id];
+    if (Array.isArray(entry) && typeof entry[0] === "string" && entry[0]) {
+      return entry[0];
+    }
+    return typeof entry === "string" && entry ? entry : null;
   }
 
   const MAX_STREAK_DAY_DIFF = 4; // 0〜3日空いた場合は継続、4日以上空いた場合はリセット

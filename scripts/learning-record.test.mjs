@@ -134,11 +134,16 @@ test("getRevision increments on answers, sync refresh, and clear, and getAnswere
   assert.deepEqual([...record.getAnsweredQuestionIds()], []);
 });
 
-test("setLastChoice and getLastChoice persist last selected choice separately without altering v1 record tuples", () => {
+test("setLastChoice and getLastChoice persist last selected choice with timestamps, legacy compatibility, and sync marks", () => {
   const items = new Map();
   const listeners = new Map();
+  const marks = [];
   const window = {
     addEventListener: (event, handler) => listeners.set(event, handler),
+    StudyAtlasChanges: {
+      writable: () => true,
+      mark: (...args) => marks.push(args),
+    },
   };
   const localStorage = {
     getItem: (key) => items.get(key) ?? null,
@@ -151,25 +156,30 @@ test("setLastChoice and getLastChoice persist last selected choice separately wi
 
   assert.equal(record.getLastChoice("q1"), null);
   record.recordAnswer("q1", false, 1000);
-  record.setLastChoice("q1", "q1__choice_B");
+  record.setLastChoice("q1", "q1__choice_B", 1000);
   assert.equal(record.getLastChoice("q1"), "q1__choice_B");
   // Core learning record schema stays a 6-element tuple for cloud sync compatibility.
   assert.deepEqual(JSON.parse(items.get(key)).q.q1, [1, 0, 0, 1000, "0", 0]);
+  assert.deepEqual(JSON.parse(items.get("info1LearningLastChoice:v1")).q1, ["q1__choice_B", 1000]);
+  assert.ok(marks.some(([group, id]) => group === "choices" && id === "q1"));
 
-  // Overwriting with a newer answer updates last choice.
+  // Overwriting with a newer answer updates last choice and timestamp.
   record.recordAnswer("q1", true, 2000);
-  record.setLastChoice("q1", "q1__choice_A");
+  record.setLastChoice("q1", "q1__choice_A", 2000);
   assert.equal(record.getLastChoice("q1"), "q1__choice_A");
+  assert.deepEqual(JSON.parse(items.get("info1LearningLastChoice:v1")).q1, ["q1__choice_A", 2000]);
 
-  // Storage update from another tab refreshes last choices.
-  items.set("info1LearningLastChoice:v1", JSON.stringify({ q1: "q1__choice_C", q2: "q2__choice_D" }));
+  // Storage update from another tab supports both legacy string values and [choiceId, timestamp] tuples.
+  items.set("info1LearningLastChoice:v1", JSON.stringify({ q1: "q1__choice_C", q2: ["q2__choice_D", 3000] }));
   listeners.get("storage")({ key: "info1LearningLastChoice:v1" });
   assert.equal(record.getLastChoice("q1"), "q1__choice_C");
   assert.equal(record.getLastChoice("q2"), "q2__choice_D");
 
-  // Clear removes both the main record and last choices.
+  // Clear removes both the main record and last choices and emits choices clear mark.
+  marks.length = 0;
   assert.equal(record.clear(), true);
   assert.equal(record.getLastChoice("q1"), null);
   assert.equal(items.has("info1LearningLastChoice:v1"), false);
+  assert.ok(marks.some(([group, id, action]) => group === "choices" && id === "*" && action === "clear"));
 });
 

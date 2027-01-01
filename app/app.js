@@ -3757,7 +3757,7 @@ function openLearningRecord(returnView, entryPoint) {
 }
 
 window.addEventListener("atlas:applied", ({ detail }) => {
-  if (!detail.some(group => ["learning", "saved", "days"].includes(group))) return;
+  if (!detail.some(group => ["learning", "saved", "days", "choices"].includes(group))) return;
   if (!startView.hidden) updateStartControls();
   if (!recordView.hidden) renderLearningRecord();
   if (!summaryView.hidden) renderSummaryLifetime();
