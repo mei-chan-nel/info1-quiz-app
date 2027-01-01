@@ -306,6 +306,10 @@ const state = {
   recordCheckedPage: 0,
   recordSolvedPage: 0,
   recordListScrollTop: 0,
+  recordChoiceStats: {},
+  recordChoiceStatsLoading: false,
+  recordChoiceStatsAvailable: false,
+  recordChoiceStatsRequestId: 0,
   pendingNavigation: null,
   allowNavigation: false,
   summaryRecommendation: null,
@@ -528,6 +532,8 @@ function prepareTermGuides() {
   else void tagChallenge?.loadTermGuides().then((guides) => {
     state.termGuides = guides;
     if (!summaryView.hidden) renderSummary();
+    if (!wrongView.hidden) renderWrongQuestions();
+    if (!solvedView.hidden) renderSolvedQuestions();
   });
 }
 
@@ -2279,6 +2285,9 @@ function grade(question) {
   response.isCorrect = isCorrect;
   trackAnalyticsEvent("quiz_answer", getQuizAnalyticsParameters(question));
   learningRecord.recordAnswer(question.id, isCorrect);
+  if (selectedChoice?.choice_id) {
+    learningRecord.setLastChoice?.(question.id, selectedChoice.choice_id);
+  }
   updateSaveWarning();
   incrementLocalQuestionAttemptCount(question.id, isCorrect);
   recordSessionChoiceStats(question, selectedChoice, isCorrect);
@@ -2464,14 +2473,15 @@ function refreshQuestionData(updated) {
       state.allQuestions = questions;
       lastQuestionDataRefreshAt = window.StudyAtlasQuestionData.checkedAt || Date.now();
       state.questionAttemptStatsStatus = "not_started";
+      state.recordChoiceStats = {};
       if (!startView.hidden) {
         void loadQuestionAttemptCounts();
         updateStartControls();
       }
       if (!recordView.hidden) renderLearningRecord();
-      if (!wrongView.hidden) renderWrongQuestions();
+      if (!wrongView.hidden) void loadRecordChoiceStats(renderWrongQuestions());
       if (!checkedView.hidden) renderCheckedQuestions();
-      if (!solvedView.hidden) renderSolvedQuestions();
+      if (!solvedView.hidden) void loadRecordChoiceStats(renderSolvedQuestions());
       return questions;
     })
     .catch((error) => {
@@ -2596,8 +2606,8 @@ function renderSummaryRelatedTerms(question) {
     : "";
 }
 
-function renderOutOfScopeReportAction(question) {
-  if (!state.apiAvailable) {
+function renderOutOfScopeReportAction(question, { available = state.apiAvailable } = {}) {
+  if (!available) {
     return "";
   }
   return `
@@ -2798,6 +2808,19 @@ function captureSimilarSourceViewState(sourceType) {
     return {
       view: "summary",
       session: captureSerializableSessionState(),
+    };
+  }
+  if (!wrongView.hidden || !solvedView.hidden) {
+    return {
+      view: "record-list",
+      listView: !wrongView.hidden ? "wrong" : "solved",
+      recordReturnView: state.recordReturnView,
+      recordWrongPage: state.recordWrongPage,
+      recordCheckedPage: state.recordCheckedPage,
+      recordSolvedPage: state.recordSolvedPage,
+      backgroundSession: state.recordReturnView === "summary"
+        ? captureSerializableSessionState(state.recordListSnapshot || state)
+        : null,
     };
   }
   const question = currentQuestion();
@@ -3005,6 +3028,9 @@ function restoreSimilarSourceContext(returnContext) {
     setSummaryActionsDisabled(false);
     renderSummary();
     return true;
+  }
+  if (returnContext.viewState?.view === "record-list") {
+    return restoreRecordListFromSimilar(returnContext);
   }
   return restoreRecordDetailFromSimilar(returnContext);
 }
@@ -3686,14 +3712,8 @@ function toggleQuestionCheck(questionId, surface) {
   if (!recordView.hidden) {
     renderLearningRecord();
   }
-  if (!wrongView.hidden) {
-    renderWrongQuestions();
-  }
   if (!checkedView.hidden) {
     renderCheckedQuestions();
-  }
-  if (!solvedView.hidden) {
-    renderSolvedQuestions();
   }
 }
 
@@ -3893,7 +3913,9 @@ function showWrongQuestions({ resetPage = true, preserveScroll = false } = {}) {
   if (resetPage) {
     state.recordWrongPage = 0;
   }
-  renderWrongQuestions();
+  prepareTermGuides();
+  const pageIds = renderWrongQuestions();
+  void loadRecordChoiceStats(pageIds);
   restoreRecordListScroll(preserveScroll);
 }
 
@@ -3902,18 +3924,21 @@ function renderWrongQuestions() {
   const totalPages = Math.max(1, Math.ceil(summary.wrongQuestionIds.length / RECORD_LIST_PAGE_SIZE));
   state.recordWrongPage = Math.min(Math.max(0, state.recordWrongPage), totalPages - 1);
   const start = state.recordWrongPage * RECORD_LIST_PAGE_SIZE;
+  const pageQuestionIds = summary.wrongQuestionIds.slice(start, start + RECORD_LIST_PAGE_SIZE);
   wrongQuestionCount.textContent = `${summary.wrongQuestionIds.length}問を復習できます`;
-  renderRecordQuestionList(
+  renderRecordSummaryList(
     wrongQuestionList,
-    summary.wrongQuestionIds.slice(start, start + RECORD_LIST_PAGE_SIZE),
+    pageQuestionIds,
     "間違えたままの問題はありません。",
     "wrong",
+    { startNumber: start + 1 },
   );
   const hasPagination = summary.wrongQuestionIds.length > RECORD_LIST_PAGE_SIZE;
   wrongPagination.hidden = !hasPagination;
   wrongPageStatus.textContent = hasPagination ? `${state.recordWrongPage + 1} / ${totalPages}` : "";
   wrongPrevButton.disabled = state.recordWrongPage <= 0;
   wrongNextButton.disabled = state.recordWrongPage >= totalPages - 1;
+  return pageQuestionIds;
 }
 
 function getSharedQuestionIds() {
@@ -4010,7 +4035,8 @@ function changeRecordListPage(view, delta) {
   }
   if (view === "wrong") {
     state.recordWrongPage = nextPage;
-    renderWrongQuestions();
+    const pageIds = renderWrongQuestions();
+    void loadRecordChoiceStats(pageIds);
   } else {
     state.recordCheckedPage = nextPage;
     renderCheckedQuestions();
@@ -4027,7 +4053,9 @@ function showSolvedQuestions({ resetPage = true, preserveScroll = false } = {}) 
   if (resetPage) {
     state.recordSolvedPage = 0;
   }
-  renderSolvedQuestions();
+  prepareTermGuides();
+  const pageIds = renderSolvedQuestions();
+  void loadRecordChoiceStats(pageIds);
   restoreRecordListScroll(preserveScroll);
 }
 
@@ -4037,20 +4065,23 @@ function renderSolvedQuestions() {
   const totalPages = Math.max(1, groups.length);
   state.recordSolvedPage = Math.min(Math.max(0, state.recordSolvedPage), totalPages - 1);
   const page = groups[state.recordSolvedPage];
+  const pageQuestionIds = page?.questionIds || [];
   solvedQuestionCount.textContent = page
     ? `全部で${summary.solvedQuestionIds.length}問解きました。${page.dateLabel}は${page.questionIds.length}問です。`
     : `全部で${summary.solvedQuestionIds.length}問解きました。`;
-  renderRecordQuestionList(
+  renderRecordSummaryList(
     solvedQuestionList,
-    page?.questionIds || [],
+    pageQuestionIds,
     "まだ解いた問題はありません。",
     "solved",
+    { startNumber: 1 },
   );
   const hasPagination = groups.length > 1;
   solvedPagination.hidden = !hasPagination;
   solvedPageStatus.textContent = hasPagination ? `${state.recordSolvedPage + 1} / ${totalPages}` : "";
   solvedPrevButton.disabled = state.recordSolvedPage <= 0;
   solvedNextButton.disabled = state.recordSolvedPage >= totalPages - 1;
+  return pageQuestionIds;
 }
 
 function changeSolvedPage(delta) {
@@ -4061,7 +4092,8 @@ function changeSolvedPage(delta) {
     return;
   }
   state.recordSolvedPage = nextPage;
-  renderSolvedQuestions();
+  const pageIds = renderSolvedQuestions();
+  void loadRecordChoiceStats(pageIds);
   scrollToTop();
 }
 
@@ -4321,9 +4353,17 @@ function formatAnswerDateOnly(timestamp) {
   return `${parts.year}/${parts.month}/${parts.day}`;
 }
 
-function renderChoiceStats(question, selectedChoice, correctChoice) {
-  const stats = getDisplayChoiceStats(question.id);
-  const showSharedStats = state.apiAvailable && hasChoiceStats(stats, question);
+function renderChoiceStats(
+  question,
+  selectedChoice,
+  correctChoice,
+  {
+    stats = getDisplayChoiceStats(question.id),
+    apiAvailable = state.apiAvailable,
+    loading = state.pastStatsLoading,
+  } = {},
+) {
+  const showSharedStats = apiAvailable && hasChoiceStats(stats, question);
   const attempts = Number(stats?.attempts || 0);
   const choiceCounts = stats?.choices || {};
   const rows = question.choices
@@ -4357,7 +4397,7 @@ function renderChoiceStats(question, selectedChoice, correctChoice) {
     })
     .join("");
   const listClass = showSharedStats ? "choice-stat-list" : "choice-stat-list session-review";
-  const waiting = state.pastStatsLoading;
+  const waiting = loading;
   const statsNote = showSharedStats ? "" : `<p class="shared-stats-disabled">${waiting ? "集計中…" : TEXT.statsUnavailable}</p>`;
   return `<div class="${listClass}" aria-label="選択肢">${rows}</div>${statsNote}`;
 }
@@ -4379,9 +4419,11 @@ function getChoiceReviewMarker(choice, selectedChoice, correctChoice) {
 
 function toggleOutOfScopeReport(questionId) {
   state.outOfScopeReports[questionId] = !state.outOfScopeReports[questionId];
-  const item = summaryList.querySelector(`[data-id="${cssEscape(questionId)}"]`)?.closest(".summary-item");
-  if (item) {
-    refreshOutOfScopeReportButton(item, questionId);
+  for (const button of document.querySelectorAll(`.summary-item .scope-report-button[data-id="${cssEscape(questionId)}"]`)) {
+    const item = button.closest(".summary-item");
+    if (item) {
+      refreshOutOfScopeReportButton(item, questionId);
+    }
   }
 }
 
@@ -4794,7 +4836,8 @@ function handleAppHistoryPopState({ direction, fromEntry, toEntry }) {
 
     if (fromEntry?.view === "similar" || isSimilarActiveScreen) {
       const fromSummary = !summaryView.hidden;
-      if (toEntry?.view === "base" && state.similarReturnContext?.viewState?.view === "record-detail") {
+      const sourceView = state.similarReturnContext?.viewState?.view;
+      if (toEntry?.view === "base" && (sourceView === "record-detail" || sourceView === "record-list")) {
         clearSimilarChallengeState();
         resetChallengeUrl();
         returnFromLearningRecord();
@@ -4915,4 +4958,211 @@ function handleAppHistoryPopState({ direction, fromEntry, toEntry }) {
     }
   }
 }
+
+function prepareQuestionForRecordSummary(question) {
+  const originalChoiceOrder = Array.isArray(question?.choices)
+    ? question.choices.map((choice) => getChoiceId(question, choice))
+    : [];
+  return prepareSessionQuestion(question, originalChoiceOrder);
+}
+
+function resolveRecordSummarySelectedChoice(question, record, correctChoice) {
+  const isCorrect = record?.lastCorrect === true;
+  const lastChoiceId = learningRecord.getLastChoice?.(question.id) ?? null;
+  const candidate = lastChoiceId ? findChoice(question, lastChoiceId) : null;
+  const candidateMatchesResult = Boolean(
+    candidate
+    && correctChoice
+    && (candidate.choice_id === correctChoice.choice_id) === isCorrect,
+  );
+  if (candidateMatchesResult) {
+    return candidate;
+  }
+  if (isCorrect) {
+    return correctChoice;
+  }
+  return null;
+}
+
+function getDisplayRecordChoiceStats(question) {
+  const latest = state.recordChoiceStats[question.id];
+  if (hasChoiceStats(latest, question)) {
+    return {
+      stats: latest,
+      apiAvailable: true,
+    };
+  }
+  const sessionFallback = getDisplayChoiceStats(question.id);
+  if (state.apiAvailable && hasChoiceStats(sessionFallback, question)) {
+    return {
+      stats: sessionFallback,
+      apiAvailable: true,
+    };
+  }
+  return {
+    stats: latest,
+    apiAvailable: state.recordChoiceStatsAvailable,
+  };
+}
+
+function renderRecordSummaryList(container, questionIds, emptyMessage, returnView, { startNumber = 1 } = {}) {
+  const questionById = new Map(state.allQuestions.map((question) => [String(question.id), question]));
+  const resolvedQuestions = questionIds
+    .map((questionId) => questionById.get(String(questionId)))
+    .filter(Boolean);
+  if (!resolvedQuestions.length) {
+    container.innerHTML = `<p class="record-empty">${escapeHtml(emptyMessage)}</p>`;
+    return;
+  }
+
+  const similarSourceType = returnView === "wrong"
+    ? SIMILAR_SOURCE_TYPES.INCORRECT_QUESTION_ANSWER
+    : SIMILAR_SOURCE_TYPES.HISTORY_QUESTION_DETAIL;
+  const learningContext = returnView === "wrong" ? "wrong_review" : "solved_review";
+
+  container.replaceChildren(
+    ...resolvedQuestions.map((rawQuestion, index) => {
+      const question = prepareQuestionForRecordSummary(rawQuestion);
+      const record = learningRecord.getQuestion(question.id);
+      const isCorrect = record.lastCorrect === true;
+      const correctChoice = getCorrectChoice(question);
+      const selectedChoice = resolveRecordSummarySelectedChoice(question, record, correctChoice);
+      const { stats, apiAvailable } = getDisplayRecordChoiceStats(question);
+      const loading = state.recordChoiceStatsLoading && !hasChoiceStats(stats, question);
+      const item = document.createElement("article");
+      item.className = "summary-item";
+      item.innerHTML = `
+        <div class="summary-item-head">
+          <span class="summary-number">${startNumber + index}</span>
+          <span class="summary-status ${isCorrect ? "right" : "wrong"}">
+            ${isCorrect ? TEXT.correct : TEXT.incorrect}
+          </span>
+          <div class="summary-action-grid">
+            ${renderChatGPTExplanationAction()}
+            ${renderQuestionCheckButton(question.id)}
+            ${renderSummarySimilarAction(question.id)}
+            ${renderOutOfScopeReportAction(question, { available: apiAvailable })}
+          </div>
+        </div>
+        <div class="summary-body">
+          <p class="summary-stem">${escapeHtml(question.stem)}</p>
+          ${renderChoiceStats(question, selectedChoice, correctChoice, {
+            stats,
+            apiAvailable,
+            loading,
+          })}
+          ${renderSummaryExplanation(question, selectedChoice, correctChoice)}
+          ${renderSummarySourceNote(question)}
+        </div>
+      `;
+      item.querySelector("[data-check-question]")?.addEventListener("click", () => {
+        toggleQuestionCheck(question.id, "record_list");
+      });
+      item.querySelector("[data-summary-chatgpt]")?.addEventListener("click", () => {
+        trackAnalyticsEvent("ai_help_click", {
+          help_type: "explanation",
+          surface: "record_list",
+          learning_context: learningContext,
+          question_field: getQuestionField(question),
+        });
+        openExternalWindow(buildChatGPTQuestionUrl(question, "explanation"));
+      });
+      item.querySelector("[data-summary-similar]")?.addEventListener("click", (event) => {
+        void handleSimilarChallengeButtonClick(event.currentTarget, {
+          sourceType: similarSourceType,
+          sourceScreen: SIMILAR_SOURCE_SCREENS[similarSourceType],
+          sourceQuestionId: String(question.id),
+        });
+      });
+      if (apiAvailable) {
+        for (const button of item.querySelectorAll(".scope-report-button")) {
+          button.addEventListener("click", () => toggleOutOfScopeReport(button.dataset.id));
+        }
+        refreshOutOfScopeReportButton(item, question.id);
+      }
+      return item;
+    }),
+  );
+}
+
+function rerenderVisibleRecordSummary() {
+  if (!wrongView.hidden) {
+    renderWrongQuestions();
+  }
+  if (!solvedView.hidden) {
+    renderSolvedQuestions();
+  }
+}
+
+async function loadRecordChoiceStats(questionIds) {
+  const ids = [...new Set((questionIds || []).map(String).filter(Boolean))];
+  if (!ids.length) {
+    state.recordChoiceStatsLoading = false;
+    return;
+  }
+
+  const requestId = ++state.recordChoiceStatsRequestId;
+  state.recordChoiceStatsLoading = true;
+  rerenderVisibleRecordSummary();
+
+  try {
+    const stats = await requestQuestionStats(ids, {
+      detail: true,
+      onCached(records) {
+        if (state.recordChoiceStatsRequestId !== requestId) return;
+        state.recordChoiceStatsAvailable = true;
+        Object.assign(state.recordChoiceStats, Object.fromEntries(records));
+        rerenderVisibleRecordSummary();
+      },
+    });
+    if (state.recordChoiceStatsRequestId !== requestId) {
+      return;
+    }
+    state.recordChoiceStatsAvailable = true;
+    Object.assign(state.recordChoiceStats, stats);
+  } catch (error) {
+    console.error("学習履歴用の選択肢別統計を取得できませんでした。", error);
+  } finally {
+    if (state.recordChoiceStatsRequestId === requestId) {
+      state.recordChoiceStatsLoading = false;
+      rerenderVisibleRecordSummary();
+    }
+  }
+}
+
+function restoreRecordListFromSimilar(returnContext) {
+  const viewState = returnContext.viewState;
+  if (viewState?.view !== "record-list") {
+    return false;
+  }
+  const listView = viewState.listView === "solved" ? "solved" : "wrong";
+  const recordReturnView = viewState.recordReturnView === "summary" ? "summary" : "start";
+  if (
+    recordReturnView === "summary"
+    && !restoreSessionSnapshot(viewState.backgroundSession)
+  ) {
+    return false;
+  }
+  if (recordReturnView !== "summary") {
+    resetSessionState();
+  }
+
+  state.recordReturnView = recordReturnView;
+  state.recordWrongPage = Math.max(0, Number(viewState.recordWrongPage) || 0);
+  state.recordCheckedPage = Math.max(0, Number(viewState.recordCheckedPage) || 0);
+  state.recordSolvedPage = Math.max(0, Number(viewState.recordSolvedPage) || 0);
+  state.recordListSnapshot = null;
+
+  startView.hidden = true;
+  statusBar.hidden = true;
+  questionView.hidden = true;
+  summaryView.hidden = true;
+  if (listView === "solved") {
+    showSolvedQuestions({ resetPage: false, preserveScroll: false });
+  } else {
+    showWrongQuestions({ resetPage: false, preserveScroll: false });
+  }
+  return true;
+}
+
 

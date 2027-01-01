@@ -133,3 +133,43 @@ test("getRevision increments on answers, sync refresh, and clear, and getAnswere
   assert.ok(record.getRevision() > rev2);
   assert.deepEqual([...record.getAnsweredQuestionIds()], []);
 });
+
+test("setLastChoice and getLastChoice persist last selected choice separately without altering v1 record tuples", () => {
+  const items = new Map();
+  const listeners = new Map();
+  const window = {
+    addEventListener: (event, handler) => listeners.set(event, handler),
+  };
+  const localStorage = {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => items.set(key, value),
+    removeItem: (key) => items.delete(key),
+  };
+  vm.runInNewContext(source, { window, localStorage });
+  const record = window.Info1LearningRecord;
+  const key = record.getStorageKey();
+
+  assert.equal(record.getLastChoice("q1"), null);
+  record.recordAnswer("q1", false, 1000);
+  record.setLastChoice("q1", "q1__choice_B");
+  assert.equal(record.getLastChoice("q1"), "q1__choice_B");
+  // Core learning record schema stays a 6-element tuple for cloud sync compatibility.
+  assert.deepEqual(JSON.parse(items.get(key)).q.q1, [1, 0, 0, 1000, "0", 0]);
+
+  // Overwriting with a newer answer updates last choice.
+  record.recordAnswer("q1", true, 2000);
+  record.setLastChoice("q1", "q1__choice_A");
+  assert.equal(record.getLastChoice("q1"), "q1__choice_A");
+
+  // Storage update from another tab refreshes last choices.
+  items.set("info1LearningLastChoice:v1", JSON.stringify({ q1: "q1__choice_C", q2: "q2__choice_D" }));
+  listeners.get("storage")({ key: "info1LearningLastChoice:v1" });
+  assert.equal(record.getLastChoice("q1"), "q1__choice_C");
+  assert.equal(record.getLastChoice("q2"), "q2__choice_D");
+
+  // Clear removes both the main record and last choices.
+  assert.equal(record.clear(), true);
+  assert.equal(record.getLastChoice("q1"), null);
+  assert.equal(items.has("info1LearningLastChoice:v1"), false);
+});
+

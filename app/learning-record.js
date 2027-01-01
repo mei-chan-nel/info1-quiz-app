@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "info1LearningRecord:v1";
+  const LAST_CHOICE_STORAGE_KEY = "info1LearningLastChoice:v1";
   const LEGACY_STORAGE_KEY = "info1QuizStats:v4";
   const RECORD_VERSION = 1;
   const JAPAN_TIME_ZONE = "Asia/Tokyo";
@@ -18,8 +19,10 @@
   const pendingChecks = new Map();
   const pendingDays = new Set();
   let lastRaw;
+  let lastChoicesRaw;
   let revision = 0;
   let data = loadData();
+  let lastChoices = loadLastChoices();
   function refresh() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -30,12 +33,26 @@
         revision += 1;
       }
     } catch { /* Keep using the in-memory record when storage is unavailable. */ }
+    refreshLastChoices();
   }
-  window.addEventListener?.("storage", e => { if (!e.key || e.key === STORAGE_KEY) refresh(); });
+  function refreshLastChoices() {
+    try {
+      const raw = localStorage.getItem(LAST_CHOICE_STORAGE_KEY);
+      if (raw !== lastChoicesRaw) {
+        lastChoices = loadLastChoices(raw);
+      }
+    } catch { /* Keep using the in-memory choice map when storage is unavailable. */ }
+  }
+  window.addEventListener?.("storage", e => {
+    if (!e.key || e.key === STORAGE_KEY) refresh();
+    else if (e.key === LAST_CHOICE_STORAGE_KEY) refreshLastChoices();
+  });
   window.addEventListener?.("atlas:applied", refresh);
 
   window.Info1LearningRecord = Object.freeze({
     recordAnswer,
+    setLastChoice,
+    getLastChoice,
     hasPending: () => pendingAnswers.length > 0 || pendingChecks.size > 0,
     retrySave,
     getQuestion,
@@ -266,8 +283,11 @@
     try {
       localStorage.removeItem(LEGACY_STORAGE_KEY);
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(LAST_CHOICE_STORAGE_KEY);
       lastRaw = null;
+      lastChoicesRaw = null;
       data = emptyData();
+      lastChoices = Object.create(null);
       revision += 1;
       pendingAnswers.length = 0;
       pendingChecks.clear();
@@ -278,6 +298,8 @@
       if (!lastRaw) {
         // With storage disabled, an explicit reset still clears tab-only answers.
         data = emptyData();
+        lastChoices = Object.create(null);
+        lastChoicesRaw = null;
         revision += 1;
         pendingAnswers.length = 0;
         pendingChecks.clear();
@@ -286,6 +308,57 @@
       console.error("学習記録を削除できませんでした。", error);
       return false;
     }
+  }
+
+  function loadLastChoices(raw) {
+    const map = Object.create(null);
+    try {
+      lastChoicesRaw = raw === undefined ? localStorage.getItem(LAST_CHOICE_STORAGE_KEY) : raw;
+      const parsed = JSON.parse(lastChoicesRaw || "null");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [questionId, choiceId] of Object.entries(parsed)) {
+          const id = String(questionId || "").trim();
+          const choice = typeof choiceId === "string" ? choiceId.trim() : "";
+          if (id && choice) {
+            map[id] = choice;
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt or unavailable last-choice cache.
+    }
+    return map;
+  }
+
+  function persistLastChoices() {
+    try {
+      if (window.StudyAtlasChanges?.writable() === false) return false;
+      const raw = JSON.stringify(lastChoices);
+      localStorage.setItem(LAST_CHOICE_STORAGE_KEY, raw);
+      lastChoicesRaw = raw;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function setLastChoice(questionId, choiceId) {
+    const id = String(questionId || "").trim();
+    const choice = typeof choiceId === "string" ? choiceId.trim() : "";
+    if (!id || !choice) {
+      return null;
+    }
+    lastChoices[id] = choice;
+    persistLastChoices();
+    return choice;
+  }
+
+  function getLastChoice(questionId) {
+    const id = String(questionId || "").trim();
+    if (!id) {
+      return null;
+    }
+    return typeof lastChoices[id] === "string" && lastChoices[id] ? lastChoices[id] : null;
   }
 
   const MAX_STREAK_DAY_DIFF = 4; // 0〜3日空いた場合は継続、4日以上空いた場合はリセット

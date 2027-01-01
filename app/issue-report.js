@@ -19,14 +19,20 @@ let currentQuestionSyncId = 0;
 const dialog = createIssueReportDialog();
 const toast = createIssueReportToast();
 const statusReportButton = createStatusReportButton();
-const summaryList = document.querySelector("#summaryList");
+const observedSummaryLists = [
+  document.querySelector("#summaryList"),
+  document.querySelector("#wrongQuestionList"),
+  document.querySelector("#solvedQuestionList"),
+].filter(Boolean);
 
 updateReportButtons();
 observeCurrentQuestion();
 
-if (summaryList) {
+if (observedSummaryLists.length) {
   const observer = new MutationObserver(updateReportButtons);
-  observer.observe(summaryList, { childList: true, subtree: true });
+  for (const list of observedSummaryLists) {
+    observer.observe(list, { childList: true, subtree: true });
+  }
 }
 
 document.addEventListener(
